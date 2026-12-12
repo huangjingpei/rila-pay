@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rilapay 支付 Demo</string>
+    <string name="merchant_title">商户订单</string>
+    <string name="amount_label">金额（元）</string>
+    <string name="subject_label">商品标题</string>
+    <string name="refresh_capability">刷新可用支付方式（P14）</string>
+    <string name="pay_wechat">微信支付（APP）</string>
+    <string name="pay_alipay">支付宝支付（APP）</string>
+    <string name="result_title">支付结果确认</string>
+    <string name="requery">重新查询（P2）</string>
+    <string name="close_order">关闭订单（P3）</string>
+    <string name="capability_title">当前可用渠道/场景</string>
+    <string name="log_title">运行日志</string>
+</resources>

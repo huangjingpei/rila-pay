@@ -1,0 +1,54 @@
+<view class="wrap">
+  <view wx:if="{{env === 'stub'}}" class="notice">
+    Stub 模式：baseUrl={{baseUrl}}。prepay_id / paySign 为占位值，无法拉起真实收银台；真机验收需切换到生产/测试统一支付服务（见 config/index.js）。
+  </view>
+
+  <view class="card">
+    <view class="card__title">商户订单</view>
+
+    <view class="row">
+      <text class="row__label">金额（元）</text>
+      <input class="input" style="width: 320rpx; margin-top:0" type="digit" value="{{amountYuan}}" bindinput="onAmountInput" />
+    </view>
+
+    <view class="row">
+      <text class="row__label">商品标题</text>
+      <input class="input" style="width: 380rpx; margin-top:0" value="{{subject}}" bindinput="onSubjectInput" />
+    </view>
+
+    <view class="row">
+      <text class="row__label">channel / scene</text>
+      <text class="row__value mono">{{channel}} / {{scene}}</text>
+    </view>
+
+    <view class="row">
+      <text class="row__label">AppID</text>
+      <text class="row__value mono">{{appId}}</text>
+    </view>
+
+    <view class="row">
+      <text class="row__label">openId</text>
+      <text class="row__value mono">{{openId}}</text>
+    </view>
+
+    <view class="row">
+      <text class="row__label">能力（P14）</text>
+      <text class="row__value">{{capabilityText}}</text>
+    </view>
+
+    <view wx:if="{{reasonText}}" class="tip">不可用原因：{{reasonText}}</view>
+
+    <button class="btn btn--ghost" bindtap="onRefreshCapability">刷新可用支付方式</button>
+    <button class="btn" disabled="{{!canPay || paying}}" loading="{{paying}}" bindtap="onPay">微信支付（JSAPI 小程序场景）</button>
+
+    <view wx:if="{{errorText}}" class="notice notice--error" style="margin-top: 20rpx; margin-bottom: 0">{{errorText}}</view>
+    <view wx:if="{{outTradeNo}}" class="tip">本次订单号：<text class="mono">{{outTradeNo}}</text></view>
+  </view>
+
+  <view class="card">
+    <view class="card__title">说明</view>
+    <view class="tip">1. 端侧只调用统一支付接口（P1 下单 / P2 查询 / P3 关单 / P14 能力），无微信或支付宝专属业务路径。</view>
+    <view class="tip">2. wx.requestPayment 的返回结果只作提示；订单状态以 P2 查询与平台回调为准。</view>
+    <view class="tip">3. 金额按「分」整数传输，元→分在本页完成，避免浮点误差。</view>
+  </view>
+</view>

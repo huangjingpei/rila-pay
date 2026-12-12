@@ -1,0 +1,27 @@
+<view class="wrap">
+  <view class="card">
+    <view class="status {{statusClass}}">{{statusText}}</view>
+    <view a:if="{{hint}}" class="tip">{{hint}}</view>
+    <view a:if="{{polling}}" class="tip">正在轮询服务端状态（{{pollCount}}/{{maxPoll}}，2s 一次）…</view>
+
+    <view a:for="{{rows}}" a:key="label" class="row">
+      <text class="row__label">{{item.label}}</text>
+      <text class="row__value mono">{{item.value}}</text>
+    </view>
+
+    <view a:if="{{stale}}" class="tip">stale=true：结果来自本地库，渠道暂不可用，建议稍后重新查询。</view>
+    <view a:if="{{queriedAt}}" class="tip">查询时间：{{queriedAt}}</view>
+    <view a:if="{{errorText}}" class="notice notice--error" style="margin-top:10px;margin-bottom:0">{{errorText}}</view>
+  </view>
+
+  <view class="card">
+    <button class="btn btn--ghost" onTap="onRefresh">重新查询（P2 refresh=true）</button>
+    <button class="btn btn--ghost" onTap="onClose">关闭订单（P3）</button>
+    <button class="btn" onTap="onBackToMerchant">返回商户页</button>
+  </view>
+
+  <view class="card">
+    <view class="card__title">为什么以查询为准</view>
+    <view class="tip">my.tradePay 的 resultCode=9000 只表示支付宝客户端流程结束，不能作为入账依据。订单状态以服务端回调 + P2 查询 + T+1 对账为准（01 §1.1、§2.4）。</view>
+  </view>
+</view>

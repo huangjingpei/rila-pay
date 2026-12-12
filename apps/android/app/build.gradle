@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.rilapay.demo'
+    compileSdk 34
+
+    defaultConfig {
+        // 包名（applicationId）必须与微信开放平台「移动应用」登记一致，否则拉起微信支付返回 -1
+        applicationId "com.rilapay.demo"
+        minSdk 23
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+
+        // 统一支付服务地址与签名模式集中在此，便于 stub / 生产切换
+        buildConfigField "String", "PAY_BASE_URL", "\"http://10.0.2.2:8787/v1\""
+        buildConfigField "String", "WECHAT_APP_ID", "\"wxPLACEHOLDER0000001\""
+    }
+
+    buildTypes {
+        debug {
+            // 真机联调可改为电脑局域网 IP，例如 "http://192.168.1.20:8787/v1"
+            buildConfigField "String", "PAY_BASE_URL", "\"http://10.0.2.2:8787/v1\""
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // 生产：必须替换为 HTTPS 域名，且与 docs/05 的域名白名单一致
+            buildConfigField "String", "PAY_BASE_URL", "\"https://pay.example.com/v1\""
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    buildFeatures {
+        buildConfig true
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+
+    // 微信 OpenSDK：用于拉起微信收银台（APP 支付）
+    // 版本以 https://developers.weixin.qq.com/doc/oplatform/Mobile_App/Access_Guide/Android.html 为准
+    implementation 'com.tencent.mm.opensdk:wechat-sdk-android:6.8.0'
+
+    // 支付宝 App 支付 SDK：orderStr 由统一支付服务返回，SDK 只负责拉起支付宝
+    // 版本以 https://opendocs.alipay.com/open/204/105296 为准
+    implementation 'com.alipay.sdk:alipaysdk-android:15.8.17'
+}

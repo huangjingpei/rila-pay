@@ -1,0 +1,11 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/result/result"
+  ],
+  "window": {
+    "defaultTitle": "支付宝小程序支付 Demo",
+    "titleBarColor": "#1F2329",
+    "backgroundColor": "#F5F6F8"
+  }
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AppCompatActivity 要求 AppCompat 主题，不能用 android:Theme.Material.*，否则启动即崩溃 -->
+    <style name="Theme.RilapayDemo" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:statusBarColor">#1F2329</item>
+        <item name="android:windowBackground">#F5F6F8</item>
+    </style>
+</resources>

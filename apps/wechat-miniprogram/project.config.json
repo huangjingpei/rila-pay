@@ -1,0 +1,16 @@
+{
+  "description": "Rilapay 微信小程序支付 Demo（仅调用统一支付接口）",
+  "appid": "wxPLACEHOLDER0000000",
+  "projectname": "rilapay-miniprogram-wechat",
+  "miniprogramRoot": "./",
+  "compileType": "miniprogram",
+  "libVersion": "3.5.0",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  },
+  "condition": {}
+}

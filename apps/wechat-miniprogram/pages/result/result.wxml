@@ -1,0 +1,27 @@
+<view class="wrap">
+  <view class="card">
+    <view class="status {{statusClass}}">{{statusText}}</view>
+    <view wx:if="{{hint}}" class="tip">{{hint}}</view>
+    <view wx:if="{{polling}}" class="tip">正在轮询服务端状态（每 {{pollCount}}/{{maxPoll}} 次，2s 一次）…</view>
+
+    <view wx:for="{{rows}}" wx:key="label" class="row">
+      <text class="row__label">{{item.label}}</text>
+      <text class="row__value mono">{{item.value}}</text>
+    </view>
+
+    <view wx:if="{{stale}}" class="tip">stale=true：本次结果来自本地库（渠道暂不可用），建议稍后重新查询。</view>
+    <view wx:if="{{queriedAt}}" class="tip">查询时间：{{queriedAt}}</view>
+    <view wx:if="{{errorText}}" class="notice notice--error" style="margin-top: 20rpx; margin-bottom: 0">{{errorText}}</view>
+  </view>
+
+  <view class="card">
+    <button class="btn btn--ghost" bindtap="onRefresh">重新查询（P2 refresh=true）</button>
+    <button class="btn btn--ghost" bindtap="onClose">关闭订单（P3）</button>
+    <button class="btn" bindtap="onBackToMerchant">返回商户页</button>
+  </view>
+
+  <view class="card">
+    <view class="card__title">为什么以查询为准</view>
+    <view class="tip">wx.requestPayment 的 success 只表示微信客户端已完成收银台流程，用户可能随后断网或关闭小程序。订单最终状态必须以服务端收到的平台回调 + P2 主动查询 + 对账三重确认（01 §1.1、§2.4）。</view>
+  </view>
+</view>

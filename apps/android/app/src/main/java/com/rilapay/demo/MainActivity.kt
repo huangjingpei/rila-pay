@@ -1,0 +1,465 @@
+package com.rilapay.demo
+
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import com.alipay.sdk.app.PayTask
+import com.rilapay.demo.pay.ApiException
+import com.rilapay.demo.pay.ChannelCapability
+import com.rilapay.demo.pay.ErrorCodes
+import com.rilapay.demo.pay.Money
+import com.rilapay.demo.pay.PayReturnBus
+import com.rilapay.demo.pay.Payment
+import com.rilapay.demo.pay.QueryResult
+import com.rilapay.demo.pay.UnifiedPayClient
+import com.tencent.mm.opensdk.modelpay.PayReq
+import com.tencent.mm.opensdk.openapi.WXAPIFactory
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * 商户页（下单 + 收银台 + 结果确认）。
+ *
+ * 设计要点：
+ * - 只调用统一接口：P14 能力查询 / P1 下单 / P2 查询 / P3 关单；
+ * - 微信与支付宝的差异只通过 channel 枚举与 channelParams 传递，无渠道专属业务路径；
+ * - SDK 回执（微信 errCode / 支付宝 resultStatus）只作提示，结果以 P2 查询为准。
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var tvOrderNo: TextView
+    private lateinit var etAmount: EditText
+    private lateinit var etSubject: EditText
+    private lateinit var tvCapability: TextView
+    private lateinit var btnCapability: Button
+    private lateinit var btnWechat: Button
+    private lateinit var btnAlipay: Button
+    private lateinit var tvStatus: TextView
+    private lateinit var tvDetail: TextView
+    private lateinit var btnRequery: Button
+    private lateinit var btnClose: Button
+    private lateinit var tvLog: TextView
+
+    private val client = UnifiedPayClient()
+    private val io: ExecutorService = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+    private val logLines = ArrayDeque<String>()
+
+    private var currentOutTradeNo: String? = null
+    private var lastPayment: Payment? = null
+    private var capabilityMap: Map<String, ChannelCapability> = emptyMap()
+    private var polling = false
+    private var pollCount = 0
+
+    private val pollRunnable = Runnable { pollOnce() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        bindViews()
+        tvOrderNo.text = "下单时自动生成"
+        btnCapability.setOnClickListener { loadCapabilities() }
+        btnWechat.setOnClickListener { startPay(AppConfig.CHANNEL_WECHAT) }
+        btnAlipay.setOnClickListener { startPay(AppConfig.CHANNEL_ALIPAY) }
+        btnRequery.setOnClickListener { manualQuery() }
+        btnClose.setOnClickListener { closeOrder() }
+
+        appendLog("env=${AppConfig.ENV} baseUrl=${AppConfig.BASE_URL} signMode=${AppConfig.SIGN_MODE}")
+        if (AppConfig.SIGN_MODE == "stub") {
+            appendLog("STUB 模式：prepayId/orderStr 为占位值，无法拉起真实收银台，属预期（docs/06 B1）")
+        }
+        loadCapabilities()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PayReturnBus.consume()?.let { result ->
+            appendLog(PayReturnBus.describe(result.errCode))
+            if (currentOutTradeNo != null) {
+                showStatus("结果确认中…", "#E37318")
+                startPolling()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacks(pollRunnable)
+        io.shutdownNow()
+        super.onDestroy()
+    }
+
+    // ---------------- 能力查询（P14） ----------------
+
+    private fun loadCapabilities() {
+        tvCapability.text = "加载中…"
+        io.execute {
+            try {
+                val list = client.capabilities()
+                ui.post { renderCapabilities(list) }
+            } catch (e: Exception) {
+                ui.post {
+                    val msg = if (e is ApiException) e.display() else (e.message ?: "未知错误")
+                    appendLog("P14 能力查询失败：$msg")
+                    tvCapability.text = "能力查询失败：$msg\n（点击支付将直接调用 P1，由服务端裁决）"
+                    capabilityMap = emptyMap()
+                    refreshPayButtons()
+                }
+            }
+        }
+    }
+
+    private fun renderCapabilities(list: List<ChannelCapability>) {
+        capabilityMap = list.associateBy { it.channel }
+        val lines = mutableListOf<String>()
+        for (c in list) {
+            val appScene = c.scene(AppConfig.SCENE)
+            val mark = if (appScene?.available == true) "可用" else "不可用"
+            val reason = appScene?.reasonCode?.let { " ${it} ${appScene.reasonMessage ?: ""}" } ?: ""
+            lines.add("${c.channel} · ${appScene?.productName ?: AppConfig.SCENE} → $mark$reason")
+        }
+        tvCapability.text = if (lines.isEmpty()) "未返回能力数据" else lines.joinToString("\n")
+        appendLog("P14 能力：${lines.joinToString(" | ")}")
+        refreshPayButtons()
+    }
+
+    /** 能力不可用时置灰按钮，避免「点了没反应」的入口（01 §1.3 / 02 P14） */
+    private fun refreshPayButtons() {
+        if (capabilityMap.isEmpty()) {
+            btnWechat.isEnabled = true
+            btnAlipay.isEnabled = true
+            return
+        }
+        btnWechat.isEnabled = capabilityMap[AppConfig.CHANNEL_WECHAT]?.scene(AppConfig.SCENE)?.available == true
+        btnAlipay.isEnabled = capabilityMap[AppConfig.CHANNEL_ALIPAY]?.scene(AppConfig.SCENE)?.available == true
+    }
+
+    // ---------------- 下单（P1） ----------------
+
+    private fun startPay(channel: String) {
+        val amountFen = parseAmountFen() ?: return
+        val subject = etSubject.text.toString().trim().ifBlank { "Rilapay 联调商品" }
+        val outTradeNo = newOutTradeNo()
+
+        currentOutTradeNo = outTradeNo
+        lastPayment = null
+        tvOrderNo.text = outTradeNo
+        showStatus("下单中…", "#E37318")
+        tvDetail.text = "channel=$channel scene=${AppConfig.SCENE} amount=${amountFen} 分"
+        appendLog("P1 下单 outTradeNo=$outTradeNo channel=$channel amount=$amountFen")
+
+        io.execute {
+            try {
+                val payment = client.createPayment(
+                    outTradeNo = outTradeNo,
+                    channel = channel,
+                    scene = AppConfig.SCENE,
+                    amountFen = amountFen,
+                    subject = subject
+                )
+                ui.post { onPaymentCreated(payment) }
+            } catch (e: Exception) {
+                ui.post { onPayError(e) }
+            }
+        }
+    }
+
+    private fun onPaymentCreated(payment: Payment) {
+        lastPayment = payment
+        appendLog("P1 OK status=${payment.status} nextAction=${payment.nextAction}")
+        appendLog("channelParams=${payment.channelParams}")
+        tvDetail.text = detailText(payment, null)
+        showStatus("等待用户支付", "#E37318")
+
+        when (payment.channel) {
+            AppConfig.CHANNEL_WECHAT -> launchWechat(payment)
+            AppConfig.CHANNEL_ALIPAY -> launchAlipay(payment)
+            else -> showStatus("未知渠道", "#D83931")
+        }
+    }
+
+    // ---------------- 微信 APP 支付 ----------------
+
+    private fun launchWechat(payment: Payment) {
+        val params = payment.channelParams
+        val appId = params.optString("appId").ifBlank { AppConfig.WECHAT_APP_ID }
+        val api = WXAPIFactory.createWXAPI(this, appId, true)
+        api.registerApp(appId)
+
+        if (!api.isWXAppInstalled) {
+            appendLog("isWXAppInstalled=false：请确认已安装微信，且 manifest <queries> 已声明 com.tencent.mm")
+            showStatus("未安装微信", "#D83931")
+            startPolling()
+            return
+        }
+
+        val req = PayReq()
+        req.appId = appId
+        req.partnerId = params.optString("partnerId")
+        req.prepayId = params.optString("prepayId")
+        req.packageValue = params.optString("package")
+        req.nonceStr = params.optString("nonceStr")
+        req.timeStamp = params.optString("timeStamp")
+        req.sign = params.optString("sign")
+
+        val sent = api.sendReq(req)
+        appendLog("微信 sendReq=$sent（Stub 参数为占位值，真机拉起会失败，属预期）")
+        if (!sent) {
+            showStatus("拉起微信失败", "#D83931")
+            appendLog("排查：包名/应用签名与开放平台移动应用不一致、AppID 未绑定商户号、未开通 APP 支付")
+        } else {
+            showStatus("等待支付…", "#E37318")
+        }
+        startPolling()
+    }
+
+    // ---------------- 支付宝 APP 支付 ----------------
+
+    private fun launchAlipay(payment: Payment) {
+        val orderStr = payment.channelParams.optString("orderStr")
+        if (orderStr.isBlank()) {
+            appendLog("channelParams 缺少 orderStr，无法拉起支付宝")
+            showStatus("缺少 orderStr", "#D83931")
+            return
+        }
+        val activity = this
+        io.execute {
+            // PayTask.payV2 必须在非主线程调用
+            val result: Map<String, String> = PayTask(activity).payV2(orderStr, true)
+            val resultStatus = result["resultStatus"] ?: "-"
+            val memo = result["memo"] ?: ""
+            ui.post {
+                appendLog("支付宝 SDK 返回 resultStatus=$resultStatus memo=$memo（仅提示，以 P2 为准）")
+                showStatus("结果确认中…", "#E37318")
+                startPolling()
+            }
+        }
+    }
+
+    // ---------------- 结果确认（P2 轮询） ----------------
+
+    private fun startPolling() {
+        if (currentOutTradeNo == null) return
+        polling = true
+        pollCount = 0
+        ui.removeCallbacks(pollRunnable)
+        ui.postDelayed(pollRunnable, 600)
+    }
+
+    private fun manualQuery() {
+        ui.removeCallbacks(pollRunnable)
+        polling = false
+        io.execute {
+            try {
+                val no = currentOutTradeNo
+                if (no == null) {
+                    ui.post { appendLog("尚无订单，请先下单") }
+                    return@execute
+                }
+                val result = client.queryPayment(no, true)
+                ui.post { renderQuery(result, manual = true) }
+            } catch (e: Exception) {
+                ui.post { onQueryError(e) }
+            }
+        }
+    }
+
+    private fun pollOnce() {
+        val no = currentOutTradeNo ?: return
+        io.execute {
+            try {
+                val result = client.queryPayment(no, false)
+                ui.post { renderQuery(result, manual = false) }
+            } catch (e: Exception) {
+                ui.post { onQueryError(e) }
+            }
+        }
+    }
+
+    private fun renderQuery(result: QueryResult, manual: Boolean) {
+        val payment = result.payment
+        lastPayment = payment
+        tvDetail.text = detailText(payment, result)
+        appendLog("P2 ${payment.outTradeNo} status=${payment.status} paidAmount=${payment.paidAmount} stale=${result.stale}")
+
+        when (payment.status) {
+            "PAID" -> {
+                polling = false
+                showStatus("支付成功", "#2EA121")
+                appendLog("支付成功：以 P2 查询结果为准，可进入发货/开通权益流程")
+            }
+            "CLOSED" -> {
+                polling = false
+                showStatus("订单已关闭", "#8F959E")
+            }
+            "REFUNDED" -> {
+                polling = false
+                showStatus("退款状态：${payment.status}", "#3370FF")
+            }
+            "REFUNDING" -> showStatus("退款中", "#3370FF")
+            else -> {
+                showStatus("支付中…", "#E37318")
+                if (manual) {
+                    polling = false
+                } else {
+                    scheduleNextPoll()
+                }
+            }
+        }
+        refreshPayButtons()
+    }
+
+    private fun scheduleNextPoll() {
+        if (!polling) return
+        if (pollCount >= AppConfig.POLL_MAX_TIMES) {
+            polling = false
+            appendLog("轮询结束（${AppConfig.POLL_MAX_TIMES} 次），可点击「重新查询」继续确认")
+            return
+        }
+        pollCount += 1
+        ui.postDelayed(pollRunnable, AppConfig.POLL_INTERVAL_MS)
+    }
+
+    private fun onQueryError(e: Exception) {
+        val message = if (e is ApiException) e.display() else (e.message ?: "查询失败")
+        appendLog("P2 查询失败：$message")
+        val retryable = e is ApiException && e.retryable
+        if (retryable && polling) {
+            scheduleNextPoll()
+        } else {
+            polling = false
+            showStatus("查询失败", "#D83931")
+        }
+    }
+
+    private fun onPayError(e: Exception) {
+        refreshPayButtons()
+        if (e is ApiException) {
+            appendLog("P1 失败：${e.display()} requestId=${e.requestId}")
+            showStatus(ErrorCodes.text(e.code), "#D83931")
+            tvDetail.text = "${e.message}\ncode=${e.code}\nrequestId=${e.requestId}"
+            if (e.code == "30003") {
+                appendLog("30003 结果未知：不要重复下单，先点「重新查询」以查询结果为准")
+            }
+        } else {
+            appendLog("P1 失败：${e.message}")
+            showStatus("网络/系统异常", "#D83931")
+            tvDetail.text = e.message ?: "未知异常"
+        }
+    }
+
+    // ---------------- 关单（P3） ----------------
+
+    private fun closeOrder() {
+        val no = currentOutTradeNo
+        if (no == null) {
+            appendLog("尚无订单，无法关单")
+            return
+        }
+        io.execute {
+            try {
+                val payment = client.closePayment(no, "USER_CANCEL")
+                ui.post {
+                    polling = false
+                    ui.removeCallbacks(pollRunnable)
+                    lastPayment = payment
+                    showStatus("订单已关闭", "#8F959E")
+                    tvDetail.text = detailText(payment, null)
+                    appendLog("P3 关单成功：已调用渠道关单，本地状态=${payment.status}")
+                }
+            } catch (e: Exception) {
+                ui.post {
+                    val message = if (e is ApiException) e.display() else (e.message ?: "关单失败")
+                    appendLog("P3 关单失败：$message")
+                    showStatus("关单失败", "#D83931")
+                }
+            }
+        }
+    }
+
+    // ---------------- 工具方法 ----------------
+
+    private fun bindViews() {
+        tvOrderNo = findViewById(R.id.tvOrderNo)
+        etAmount = findViewById(R.id.etAmount)
+        etSubject = findViewById(R.id.etSubject)
+        tvCapability = findViewById(R.id.tvCapability)
+        btnCapability = findViewById(R.id.btnCapability)
+        btnWechat = findViewById(R.id.btnWechat)
+        btnAlipay = findViewById(R.id.btnAlipay)
+        tvStatus = findViewById(R.id.tvStatus)
+        tvDetail = findViewById(R.id.tvDetail)
+        btnRequery = findViewById(R.id.btnRequery)
+        btnClose = findViewById(R.id.btnClose)
+        tvLog = findViewById(R.id.tvLog)
+    }
+
+    private fun parseAmountFen(): Long? {
+        val text = etAmount.text.toString().trim()
+        if (text.isEmpty()) {
+            showStatus("请输入金额", "#D83931")
+            return null
+        }
+        return try {
+            val yuan = BigDecimal(text)
+            if (yuan.scale() > 2) {
+                showStatus("金额最多两位小数", "#D83931")
+                return null
+            }
+            val fen = yuan.multiply(BigDecimal(100)).setScale(0, RoundingMode.UNNECESSARY).toLong()
+            if (fen < 1) {
+                showStatus("金额必须大于 0", "#D83931")
+                return null
+            }
+            fen
+        } catch (e: Exception) {
+            showStatus("金额格式非法", "#D83931")
+            appendLog("金额解析失败：$text")
+            null
+        }
+    }
+
+    private fun newOutTradeNo(): String {
+        val ts = SimpleDateFormat("yyyyMMddHHmmss", Locale.CHINA).format(Date())
+        val chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        val rand = (1..4).map { chars[(Math.random() * chars.length).toInt()] }.joinToString("")
+        return "R$ts$rand"
+    }
+
+    private fun detailText(payment: Payment, query: QueryResult?): String {
+        val sb = StringBuilder()
+        sb.append("outTradeNo: ${payment.outTradeNo}\n")
+        sb.append("channel/scene: ${payment.channel} / ${payment.scene}\n")
+        sb.append("status: ${payment.status}  nextAction: ${payment.nextAction}\n")
+        sb.append("amount: ${Money.fenToYuan(payment.amount)} 元（${payment.amount} 分）\n")
+        sb.append("paidAmount: ${Money.fenToYuan(payment.paidAmount)} 元\n")
+        if (!payment.channelTradeNo.isNullOrBlank()) sb.append("channelTradeNo: ${payment.channelTradeNo}\n")
+        if (!payment.paidAt.isNullOrBlank()) sb.append("paidAt: ${payment.paidAt}\n")
+        if (!payment.expireAt.isNullOrBlank()) sb.append("expireAt: ${payment.expireAt}\n")
+        query?.let {
+            sb.append("queriedAt: ${it.queriedAt ?: "-"}  stale: ${it.stale}\n")
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun showStatus(title: String, colorHex: String) {
+        tvStatus.text = title
+        tvStatus.setTextColor(Color.parseColor(colorHex))
+    }
+
+    private fun appendLog(line: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date())
+        logLines.addLast("[$time] $line")
+        while (logLines.size > 200) logLines.removeFirst()
+        tvLog.text = logLines.joinToString("\n")
+    }
+}
