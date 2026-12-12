@@ -143,11 +143,22 @@
 
 | 项 | 要求 |
 | --- | --- |
-| JDK | 17（已在开发机验证 `java 17.0.15`） |
-| Android Studio | 任一支持 AGP 8.5 的版本；本仓库**未包含 gradle wrapper**，首次打开由 IDE 生成或本机 Gradle 8.7+ |
-| Android SDK | compileSdk 34、minSdk 23 |
+| JDK | 17（本机已验证 `java 17.0.16`） |
+| Gradle | 使用仓库内 wrapper：`apps/android/gradle/wrapper/gradle-wrapper.properties` 已固定 `gradle-8.14.5-bin`（AGP 8.5.2 不支持 Gradle 9.x，勿改回 9.x） |
+| Android SDK | compileSdk 34、minSdk 23；`apps/android/local.properties` 的 `sdk.dir` 指向本机 SDK（该文件已在 `.gitignore` 中忽略，换机需重新生成） |
 | 手机 | Android 6.0+，已安装微信与支付宝；开启开发者模式 + USB 调试 |
 | 网络 | 手机与开发机同一局域网，或使用 `adb reverse` |
+
+命令行构建（已在本机验证通过，可离线）：
+
+```powershell
+cd e:\rilapay\apps\android
+.\gradlew.bat :app:assembleDebug --offline --console=plain
+```
+
+产物：`apps/android/app/build/outputs/apk/debug/app-debug.apk`（约 3.5 MB，`package=com.rilapay.demo`，`minSdk 23 / targetSdk 34`）。
+
+> 若在 Android Studio 同时构建时出现 `Unable to delete directory ... mergeDebugResources` / `New files were found`：属于 Studio 的 Gradle 守护进程或安全软件锁定 `app/build` 的竞态，不是代码问题。处理方式任选其一：关闭 Studio 的正在运行的构建后重试、执行 `.\gradlew.bat clean`、或把工程复制到独立目录构建（本次验证即在独立副本中先行通过）。
 
 ### 5.2 首次真机跑通（stub 环境，先验证端内流程）
 

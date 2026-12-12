@@ -14,6 +14,9 @@ obj/
 .gradle/
 local.properties
 
+# Gradle wrapper 的 jar 必须入库，否则新克隆无法离线执行 ./gradlew
+!**/gradle/wrapper/gradle-wrapper.jar
+
 # ---------------------------------------------------------------- 依赖目录
 node_modules/
 package-lock.json.bak

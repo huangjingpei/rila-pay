@@ -5,7 +5,7 @@ package com.rilapay.demo
  *
  * 契约约束：
  * - 客户端只允许出现统一接口路径（/v1/payments、/v1/capabilities），不得出现
- *   /wechat/**、/alipay/** 或微信/支付宝的渠道接口名（01 §2.5.1 单一入口）。
+ *   /wechat/...、/alipay/... 或微信/支付宝的渠道接口名（01 §2.5.1 单一入口）。
  * - 渠道差异唯一入口是 channel 枚举与响应里的 channelParams。
  */
 object AppConfig {

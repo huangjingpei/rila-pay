@@ -188,7 +188,8 @@ Stub 提供的模拟能力（非契约接口，仅供联调）：
 | Stub 契约冒烟 | `node backend/mock-gateway/smoke-test.mjs` | PASS=19 / FAIL=0（P14、P1 幂等、P2、P3、`10002/10003/20001/30003/30004/30005`） |
 | 端侧 JS 语法 | `node --check`（三端 `.js` 全量） | 全部通过 |
 | 渠道路径约束 | `node apps/check-unified-api.mjs` | PASS（无 `/wechat/`、`/alipay/`、`pay/transactions`、`alipay.trade.*`、`mchid`） |
-| Android 编译 | 需要 Android Studio + 网络拉取 SDK | **未执行**（本机无 Gradle/Android SDK，见 04 §5.1） |
+| Android 编译 | `.\gradlew.bat :app:assembleDebug --offline`（`apps/android`） | **PASS**：`BUILD SUCCESSFUL`，产物 `app/build/outputs/apk/debug/app-debug.apk`（3.5 MB，`package=com.rilapay.demo`，minSdk 23 / targetSdk 34） |
+| Kotlin 注释配对 | `node apps/android/scripts/check-kotlin-comments.mjs` | PASS（7 个 `.kt`，0 失败；Kotlin 块注释可嵌套，注释里写 `/wechat/**` 会导致 Unclosed comment） |
 | 三端真机支付 | 需要资质与真机 | **未执行**（阻塞点 B4~B7） |
 
 > 未执行的项不得在验收记录中标记为通过。
