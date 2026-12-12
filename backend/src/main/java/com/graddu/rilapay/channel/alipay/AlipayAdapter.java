@@ -1,0 +1,441 @@
+package com.graddu.rilapay.channel.alipay;
+
+import com.alipay.api.AlipayApiException;
+import com.alipay.api.AlipayClient;
+import com.alipay.api.DefaultAlipayClient;
+import com.alipay.api.domain.AlipayDataDataserviceBillDownloadurlQueryModel;
+import com.alipay.api.domain.AlipayTradeAppPayModel;
+import com.alipay.api.domain.AlipayTradeCloseModel;
+import com.alipay.api.domain.AlipayTradeFastpayRefundQueryModel;
+import com.alipay.api.domain.AlipayTradePrecreateModel;
+import com.alipay.api.domain.AlipayTradeQueryModel;
+import com.alipay.api.domain.AlipayTradeRefundModel;
+import com.alipay.api.domain.AlipayTradeWapPayModel;
+import com.alipay.api.internal.util.AlipaySignature;
+import com.alipay.api.request.AlipayDataDataserviceBillDownloadurlQueryRequest;
+import com.alipay.api.request.AlipayTradeAppPayRequest;
+import com.alipay.api.request.AlipayTradeCloseRequest;
+import com.alipay.api.request.AlipayTradeFastpayRefundQueryRequest;
+import com.alipay.api.request.AlipayTradePrecreateRequest;
+import com.alipay.api.request.AlipayTradeQueryRequest;
+import com.alipay.api.request.AlipayTradeRefundRequest;
+import com.alipay.api.request.AlipayTradeWapPayRequest;
+import com.alipay.api.response.AlipayDataDataserviceBillDownloadurlQueryResponse;
+import com.alipay.api.response.AlipayTradeFastpayRefundQueryResponse;
+import com.alipay.api.response.AlipayTradePrecreateResponse;
+import com.alipay.api.response.AlipayTradeQueryResponse;
+import com.alipay.api.response.AlipayTradeRefundResponse;
+import com.graddu.rilapay.channel.ChannelError;
+import com.graddu.rilapay.channel.ChannelException;
+import com.graddu.rilapay.channel.PaymentChannelAdapter;
+import com.graddu.rilapay.channel.model.BillCommand;
+import com.graddu.rilapay.channel.model.BillResult;
+import com.graddu.rilapay.channel.model.ChannelCapability;
+import com.graddu.rilapay.channel.model.CloseResult;
+import com.graddu.rilapay.channel.model.NotifyResult;
+import com.graddu.rilapay.channel.model.PrepayCommand;
+import com.graddu.rilapay.channel.model.PrepayResult;
+import com.graddu.rilapay.channel.model.QueryCommand;
+import com.graddu.rilapay.channel.model.QueryResult;
+import com.graddu.rilapay.channel.model.RefundCommand;
+import com.graddu.rilapay.channel.model.RefundQueryCommand;
+import com.graddu.rilapay.channel.model.RefundQueryResult;
+import com.graddu.rilapay.channel.model.RefundResult;
+import com.graddu.rilapay.channel.model.SceneCapability;
+import com.graddu.rilapay.common.ApiCode;
+import com.graddu.rilapay.common.Crypto;
+import com.graddu.rilapay.common.Json;
+import com.graddu.rilapay.common.Times;
+import com.graddu.rilapay.config.RilapayProperties;
+import com.graddu.rilapay.domain.enums.Channel;
+import com.graddu.rilapay.domain.enums.ChannelMode;
+import com.graddu.rilapay.domain.enums.EventType;
+import com.graddu.rilapay.domain.enums.NextAction;
+import com.graddu.rilapay.domain.enums.RefundStatus;
+import com.graddu.rilapay.domain.enums.Scene;
+import lombok.extern.slf4j.Slf4j;
+
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * 支付宝开放平台适配器：签名/验签/表单生成交给官方 SDK（alipay-sdk-java）。
+ * 金额单位「元」与本系统「分」的转换只发生在本类。
+ */
+@Slf4j
+public class AlipayAdapter implements PaymentChannelAdapter {
+
+    private final RilapayProperties.Alipay cfg;
+    private final AlipayClient client;
+    private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+    public AlipayAdapter(RilapayProperties properties) {
+        this.cfg = properties.getAlipay();
+        this.client = new DefaultAlipayClient(cfg.getGatewayUrl(), cfg.getAppId(),
+                Crypto.readKeyText(choose(cfg.getAppPrivateKey(), cfg.getAppPrivateKeyPath())),
+                "json", "utf-8", Crypto.readKeyText(parsePublicKey()), "RSA2");
+    }
+
+    private String parsePublicKey() {
+        return cfg.getAlipayPublicKey() != null && !cfg.getAlipayPublicKey().isBlank()
+                ? cfg.getAlipayPublicKey() : cfg.getAlipayPublicKeyPath();
+    }
+
+    private String choose(String inline, String path) {
+        return inline != null && !inline.isBlank() ? inline : path;
+    }
+
+    @Override
+    public Channel channel() {
+        return Channel.ALIPAY;
+    }
+
+    @Override
+    public ChannelMode mode() {
+        return ChannelMode.REAL;
+    }
+
+    @Override
+    public ChannelCapability capability() {
+        List<SceneCapability> scenes = new ArrayList<>();
+        scenes.add(new SceneCapability(Scene.APP, true, "APP 支付", 1L, 100_000_000L, List.of(), true, null, null));
+        scenes.add(new SceneCapability(Scene.H5, true, "手机网站支付", 1L, 100_000_000L, List.of(), true, null, null));
+        scenes.add(new SceneCapability(Scene.NATIVE, true, "当面付", 1L, 100_000_000L, List.of(), true, null, null));
+        // 支付宝 JSAPI/小程序需 buyer_id 或小程序 appid，按 30004 显式暴露，不静默失败
+        scenes.add(new SceneCapability(Scene.JSAPI, false, "支付宝 JSAPI 支付", 1L, 100_000_000L, List.of(),
+                true, ApiCode.CHANNEL_NOT_OPENED.code(), "需单独签约并补充 buyer_id"));
+        scenes.add(new SceneCapability(Scene.MINI_PROGRAM, false, "支付宝小程序支付", 1L, 100_000_000L, List.of(),
+                true, ApiCode.CHANNEL_NOT_OPENED.code(), "需支付宝小程序 appid 与小程序支付签约"));
+        return new ChannelCapability(Channel.ALIPAY, ChannelMode.REAL, true, null, null, scenes);
+    }
+
+    @Override
+    public PrepayResult prepay(PrepayCommand command) {
+        try {
+            return switch (command.scene()) {
+                case APP -> appPrepay(command);
+                case H5 -> wapPrepay(command);
+                case NATIVE -> precreate(command);
+                case JSAPI, MINI_PROGRAM -> throw new ChannelException(ChannelError.of(
+                        ApiCode.CHANNEL_NOT_OPENED, "PRODUCT_NOT_SIGNED",
+                        "支付宝 JSAPI/小程序支付未签约或缺少 buyer_id，请改用 APP/H5/当面付"));
+            };
+        } catch (ChannelException e) {
+            throw e;
+        } catch (AlipayApiException e) {
+            throw mapException(e, "下单");
+        }
+    }
+
+    private PrepayResult appPrepay(PrepayCommand command) throws AlipayApiException {
+        AlipayTradeAppPayRequest request = new AlipayTradeAppPayRequest();
+        request.setNotifyUrl(notBlank(command.notifyUrl()) ? command.notifyUrl() : cfg.getNotifyUrl());
+        AlipayTradeAppPayModel model = new AlipayTradeAppPayModel();
+        model.setOutTradeNo(command.outTradeNo());
+        model.setTotalAmount(yuan(command.amount()));
+        model.setSubject(subject(command));
+        model.setBody(command.description());
+        model.setProductCode("QUICK_MSECURITY_PAY");
+        model.setTimeExpire(Times.iso(command.expireAt()));
+        model.setPassbackParams(command.attach());
+        request.setBizModel(model);
+        String orderStr = client.sdkExecute(request).getBody();
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("orderStr", orderStr);
+        return new PrepayResult(NextAction.SDK, params, null, null);
+    }
+
+    private PrepayResult wapPrepay(PrepayCommand command) throws AlipayApiException {
+        AlipayTradeWapPayRequest request = new AlipayTradeWapPayRequest();
+        request.setNotifyUrl(notBlank(command.notifyUrl()) ? command.notifyUrl() : cfg.getNotifyUrl());
+        String returnUrl = notBlank(command.returnUrl()) ? command.returnUrl() : cfg.getWapReturnUrl();
+        if (notBlank(returnUrl)) {
+            request.setReturnUrl(returnUrl);
+        }
+        AlipayTradeWapPayModel model = new AlipayTradeWapPayModel();
+        model.setOutTradeNo(command.outTradeNo());
+        model.setTotalAmount(yuan(command.amount()));
+        model.setSubject(subject(command));
+        model.setBody(command.description());
+        model.setProductCode("QUICK_WAP_WAY");
+        model.setTimeExpire(Times.iso(command.expireAt()));
+        model.setPassbackParams(command.attach());
+        request.setBizModel(model);
+        String formHtml = client.pageExecute(request).getBody();
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("formHtml", formHtml);
+        return new PrepayResult(NextAction.WAP_FORM, params, null, null);
+    }
+
+    private PrepayResult precreate(PrepayCommand command) throws AlipayApiException {
+        AlipayTradePrecreateRequest request = new AlipayTradePrecreateRequest();
+        request.setNotifyUrl(notBlank(command.notifyUrl()) ? command.notifyUrl() : cfg.getNotifyUrl());
+        AlipayTradePrecreateModel model = new AlipayTradePrecreateModel();
+        model.setOutTradeNo(command.outTradeNo());
+        model.setTotalAmount(yuan(command.amount()));
+        model.setSubject(subject(command));
+        model.setBody(command.description());
+        model.setTimeExpire(Times.iso(command.expireAt()));
+        request.setBizModel(model);
+        AlipayTradePrecreateResponse response = client.execute(request);
+        ensureSuccess(response.getCode(), response.getSubCode(), response.getSubMsg(), response.getMsg());
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("qrCode", response.getQrCode());
+        return new PrepayResult(NextAction.QRCODE, params, null, null);
+    }
+
+    public QueryResult query(QueryCommand command) {
+        try {
+            AlipayTradeQueryRequest request = new AlipayTradeQueryRequest();
+            AlipayTradeQueryModel model = new AlipayTradeQueryModel();
+            model.setOutTradeNo(command.outTradeNo());
+            request.setBizModel(model);
+            AlipayTradeQueryResponse response = client.execute(request);
+            if ("40004".equals(response.getCode()) && "ACQ.TRADE_NOT_EXIST".equals(response.getSubCode())) {
+                return QueryResult.notPaid("TRADE_NOT_EXIST");
+            }
+            ensureSuccess(response.getCode(), response.getSubCode(), response.getSubMsg(), response.getMsg());
+            String status = response.getTradeStatus();
+            boolean paid = "TRADE_SUCCESS".equals(status) || "TRADE_FINISHED".equals(status);
+            boolean closed = "TRADE_CLOSED".equals(status);
+            long paidAmount = paid ? cents(response.getTotalAmount()) : 0L;
+            Instant paidAt = paid && response.getSendPayDate() != null
+                    ? response.getSendPayDate().toInstant() : null;
+            return new QueryResult(paid, closed, response.getTradeNo(), paidAmount, paidAt, status,
+                    Json.toJson(response.getBody()));
+        } catch (ChannelException e) {
+            throw e;
+        } catch (AlipayApiException e) {
+            throw mapException(e, "查单");
+        }
+    }
+
+    public CloseResult close(QueryCommand command) {
+        try {
+            AlipayTradeCloseRequest request = new AlipayTradeCloseRequest();
+            AlipayTradeCloseModel model = new AlipayTradeCloseModel();
+            model.setOutTradeNo(command.outTradeNo());
+            request.setBizModel(model);
+            var response = client.execute(request);
+            ensureSuccess(response.getCode(), response.getSubCode(), response.getSubMsg(), response.getMsg());
+            return new CloseResult(true, "TRADE_CLOSED");
+        } catch (ChannelException e) {
+            throw e;
+        } catch (AlipayApiException e) {
+            throw mapException(e, "关单");
+        }
+    }
+
+    public RefundResult refund(RefundCommand command) {
+        try {
+            AlipayTradeRefundRequest request = new AlipayTradeRefundRequest();
+            AlipayTradeRefundModel model = new AlipayTradeRefundModel();
+            model.setOutTradeNo(command.outTradeNo());
+            model.setOutRequestNo(command.outRefundNo());
+            model.setRefundAmount(yuan(command.refundAmount()));
+            model.setRefundReason(command.reason());
+            request.setBizModel(model);
+            AlipayTradeRefundResponse response = client.execute(request);
+            ensureSuccess(response.getCode(), response.getSubCode(), response.getSubMsg(), response.getMsg());
+            boolean fundChanged = "Y".equals(response.getFundChange());
+            return new RefundResult(fundChanged ? RefundStatus.SUCCESS : RefundStatus.PROCESSING,
+                    response.getTradeNo(), response.getGmtRefundPay() == null ? null : response.getGmtRefundPay().toInstant(),
+                    response.getFundChange(), response.getBody());
+        } catch (ChannelException e) {
+            throw e;
+        } catch (AlipayApiException e) {
+            throw mapException(e, "退款");
+        }
+    }
+
+    public RefundQueryResult queryRefund(RefundQueryCommand command) {
+        try {
+            AlipayTradeFastpayRefundQueryRequest request = new AlipayTradeFastpayRefundQueryRequest();
+            AlipayTradeFastpayRefundQueryModel model = new AlipayTradeFastpayRefundQueryModel();
+            model.setOutTradeNo(command.outTradeNo());
+            model.setOutRequestNo(command.outRefundNo());
+            request.setBizModel(model);
+            AlipayTradeFastpayRefundQueryResponse response = client.execute(request);
+            ensureSuccess(response.getCode(), response.getSubCode(), response.getSubMsg(), response.getMsg());
+            String status = response.getRefundStatus();
+            RefundStatus mapped = switch (status == null ? "" : status) {
+                case "REFUND_SUCCESS" -> RefundStatus.SUCCESS;
+                case "REFUND_CLOSED" -> RefundStatus.CLOSED;
+                default -> RefundStatus.PROCESSING;
+            };
+            return new RefundQueryResult(mapped, response.getTradeNo(), cents(response.getRefundAmount()),
+                    response.getGmtRefundPay() == null ? null : response.getGmtRefundPay().toInstant(), status);
+        } catch (ChannelException e) {
+            throw e;
+        } catch (AlipayApiException e) {
+            throw mapException(e, "退款查询");
+        }
+    }
+
+    public NotifyResult parseNotify(Map<String, String> headers, String body, String contentType) {
+        Map<String, String> params = new HashMap<>();
+        for (String pair : body.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int idx = pair.indexOf('=');
+            String key = URLDecoder.decode(idx < 0 ? pair : pair.substring(0, idx), StandardCharsets.UTF_8);
+            String value = idx < 0 ? "" : URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8);
+            params.put(key, value);
+        }
+        try {
+            boolean verified = AlipaySignature.rsaCheckV1(params, parsePublicKey(), "utf-8", "RSA2");
+            if (!verified) {
+                throw new ChannelException(ChannelError.of(ApiCode.CHANNEL_SIGN_ERROR, "SIGN_ERROR", "支付宝回调验签失败"));
+            }
+        } catch (AlipayApiException e) {
+            throw new ChannelException(ChannelError.of(ApiCode.CHANNEL_SIGN_ERROR, "SIGN_ERROR", e.getMessage()));
+        }
+        if (notBlank(cfg.getAppId()) && !cfg.getAppId().equals(params.get("app_id"))) {
+            throw new ChannelException(ChannelError.of(ApiCode.CHANNEL_SIGN_ERROR, "APPID_MISMATCH", "app_id 与配置不一致"));
+        }
+        String tradeStatus = params.getOrDefault("trade_status", "");
+        boolean refund = notBlank(params.get("refund_fee"));
+        long total = cents(params.getOrDefault("total_amount", "0"));
+        String dedupeSource = params.getOrDefault("out_trade_no", "") + "|" + tradeStatus + "|"
+                + params.getOrDefault("notify_time", "") + "|" + params.getOrDefault("out_biz_no", "");
+        String eventId = "ALI-" + Crypto.sha256Hex(dedupeSource).substring(0, 24);
+        if (refund) {
+            EventType type = "TRADE_SUCCESS".equals(tradeStatus) || "TRADE_FINISHED".equals(tradeStatus)
+                    ? EventType.REFUND_SUCCEEDED : EventType.REFUND_FAILED;
+            return new NotifyResult(eventId, tradeStatus, type, params.get("out_trade_no"),
+                    params.get("out_biz_no"), params.get("trade_no"), null, total,
+                    cents(params.get("refund_fee")), Instant.now(), null, null, tradeStatus, Json.toJson(params));
+        }
+        if (!"TRADE_SUCCESS".equals(tradeStatus) && !"TRADE_FINISHED".equals(tradeStatus)) {
+            return new NotifyResult(eventId, tradeStatus, null, params.get("out_trade_no"), null,
+                    params.get("trade_no"), null, total, 0L, Instant.now(), null, null, tradeStatus, Json.toJson(params));
+        }
+        return new NotifyResult(eventId, tradeStatus, EventType.PAYMENT_SUCCEEDED, params.get("out_trade_no"),
+                null, params.get("trade_no"), null, total, 0L, Instant.now(), "BALANCE", null, tradeStatus,
+                Json.toJson(params));
+    }
+
+    public BillResult downloadBill(BillCommand command) {
+        try {
+            AlipayDataDataserviceBillDownloadurlQueryRequest request =
+                    new AlipayDataDataserviceBillDownloadurlQueryRequest();
+            AlipayDataDataserviceBillDownloadurlQueryModel model =
+                    new AlipayDataDataserviceBillDownloadurlQueryModel();
+            model.setBillType("trade");
+            model.setBillDate(command.billDate().toString());
+            request.setBizModel(model);
+            AlipayDataDataserviceBillDownloadurlQueryResponse response = client.execute(request);
+            ensureSuccess(response.getCode(), response.getSubCode(), response.getSubMsg(), response.getMsg());
+            if (!notBlank(response.getBillDownloadUrl())) {
+                throw new ChannelException(ChannelError.of(ApiCode.BILL_NOT_READY, "BILL_NOT_READY", "支付宝账单尚未生成"));
+            }
+            HttpResponse<byte[]> download = httpClient.send(
+                    HttpRequest.newBuilder(URI.create(response.getBillDownloadUrl()))
+                            .timeout(Duration.ofSeconds(60)).GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            byte[] raw = download.body();
+            byte[] content = unzip(raw);
+            String fileName = "alipay-" + command.billDate() + ".csv";
+            return new BillResult(command.billDate(), Channel.ALIPAY, command.billType(), fileName, content,
+                    Crypto.sha256Hex(content), "text/csv; charset=utf-8", response.getBillDownloadUrl());
+        } catch (ChannelException e) {
+            throw e;
+        } catch (AlipayApiException e) {
+            throw mapException(e, "账单下载");
+        } catch (Exception e) {
+            throw new ChannelException(ChannelError.of(ApiCode.RECON_FAILED, "BILL_DOWNLOAD_FAIL", e.getMessage()));
+        }
+    }
+
+    private byte[] unzip(byte[] raw) throws Exception {
+        if (raw.length < 2 || raw[0] != 'P' || raw[1] != 'K') {
+            return raw;
+        }
+        try (InputStream in = new ByteArrayInputStream(raw); ZipInputStream zip = new ZipInputStream(in, StandardCharsets.UTF_8)) {
+            ZipEntry entry = zip.getNextEntry();
+            if (entry == null) {
+                return raw;
+            }
+            return zip.readAllBytes();
+        }
+    }
+
+    private void ensureSuccess(String code, String subCode, String subMsg, String msg) {
+        if ("10000".equals(code)) {
+            return;
+        }
+        throw new ChannelException(ChannelError.of(mapCode(subCode, code),
+                subCode != null ? subCode : code, subMsg != null ? subMsg : msg));
+    }
+
+    private ApiCode mapCode(String subCode, String code) {
+        if (subCode == null) {
+            return "40004".equals(code) ? ApiCode.CHANNEL_FAILED : ApiCode.CHANNEL_FAILED;
+        }
+        if (subCode.contains("TRADE_NOT_EXIST") || subCode.contains("ORDER_NOT_EXIST")) {
+            return ApiCode.ORDER_NOT_FOUND;
+        }
+        if (subCode.contains("TRADE_HAS_SUCCESS")) {
+            return ApiCode.ORDER_PAID;
+        }
+        if (subCode.contains("BUYER_BALANCE_NOT_ENOUGH") || subCode.contains("BALANCE")) {
+            return ApiCode.CHANNEL_FAILED;
+        }
+        if (subCode.contains("PERMISSION") || subCode.contains("PRODUCT")) {
+            return ApiCode.CHANNEL_NOT_OPENED;
+        }
+        if (subCode.contains("SIGN") || subCode.contains("CERT")) {
+            return ApiCode.CHANNEL_SIGN_ERROR;
+        }
+        return ApiCode.CHANNEL_FAILED;
+    }
+
+    private ChannelException mapException(AlipayApiException e, String action) {
+        String message = e.getMessage() == null ? "" : e.getMessage();
+        if (message.toLowerCase().contains("timeout") || message.toLowerCase().contains("timed out")) {
+            return new ChannelException(ChannelError.of(ApiCode.CHANNEL_TIMEOUT, "TIMEOUT", action + "超时"));
+        }
+        log.warn("支付宝{}异常: {}", action, message);
+        if (message.contains("certificate") || message.contains("sign")) {
+            return new ChannelException(ChannelError.of(ApiCode.CHANNEL_SIGN_ERROR, "SIGN_ERROR", message));
+        }
+        return new ChannelException(ChannelError.of(ApiCode.CHANNEL_FAILED, "UNKNOWN", message));
+    }
+
+    private String subject(PrepayCommand command) {
+        String text = notBlank(command.subject()) ? command.subject() : command.outTradeNo();
+        return text.length() > 127 ? text.substring(0, 127) : text;
+    }
+
+    private String yuan(long cents) {
+        return BigDecimal.valueOf(cents, 2).toPlainString();
+    }
+
+    private long cents(String yuan) {
+        if (!notBlank(yuan)) {
+            return 0L;
+        }
+        return new BigDecimal(yuan).movePointRight(2).longValueExact();
+    }
+
+    private boolean notBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+}

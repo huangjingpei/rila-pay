@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>联调看板</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">联调看板</span>
+  <span class="nav"><a href="/index.html">首页</a><a href="/h5.html">H5</a><a href="/pc.html">PC 扫码</a></span>
+</div>
+<div class="wrap">
+  <div id="banner"></div>
+
+  <div class="card">
+    <h2>渠道模式</h2>
+    <table><thead><tr><th>渠道</th><th>模式</th><th>可用</th><th>缺失配置</th><th>说明</th></tr></thead><tbody id="channelRows"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>对账</h2>
+    <div class="row">
+      <div><label>账单日期</label><input id="billDate" type="date"></div>
+      <div><label>渠道</label><select id="reconChannel"><option>WECHAT</option><option>ALIPAY</option></select></div>
+      <div><label>强制重跑</label><select id="reconForce"><option value="false">否</option><option value="true">是</option></select></div>
+    </div>
+    <button class="block" id="reconBtn">发起对账</button>
+    <pre id="reconResult" style="display:none"></pre>
+    <table style="margin-top:14px"><thead><tr><th>差异类型</th><th>订单号</th><th>本地</th><th>渠道</th><th>状态</th></tr></thead><tbody id="diffRows"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>订单</h2>
+    <table><thead><tr><th>订单号</th><th>渠道/场景</th><th>状态</th><th>金额</th><th>已退</th><th>模式</th><th>更新时间</th></tr></thead><tbody id="orderRows"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>退款</h2>
+    <table><thead><tr><th>退款单号</th><th>订单号</th><th>状态</th><th>金额</th><th>尝试</th><th>渠道退款号</th></tr></thead><tbody id="refundRows"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>回调记录（幂等表）</h2>
+    <table><thead><tr><th>渠道</th><th>eventId</th><th>类型</th><th>验签</th><th>处理</th><th>备注</th></tr></thead><tbody id="notifyRows"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>事件投递</h2>
+    <div class="kv" style="margin-bottom:12px">
+      <div class="k">接收端统计</div><div class="v" id="sinkStats">-</div>
+    </div>
+    <table><thead><tr><th>eventType</th><th>订单号</th><th>seq</th><th>outbox 状态</th><th>重试</th><th>错误</th></tr></thead><tbody id="eventRows"></tbody></table>
+  </div>
+
+  <div class="footer">数据每 3 秒自动刷新；完整验证步骤见 docs/09-real-test-playbook-v0.1.md</div>
+</div>
+<script src="/app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let lastDiffs = [];
+
+function rows(tbody, list, mapper) {
+  tbody.innerHTML = list.length ? list.map(mapper).join('') : '<tr><td colspan="9" class="hint">暂无数据</td></tr>';
+}
+
+async function loadChannels() {
+  const rowsData = await (await fetch('/demo/channel-status')).json();
+  rows($('channelRows'), rowsData, r => `<tr>
+    <td>${Rila.escapeHtml(r.channel)}</td>
+    <td><span class="badge ${r.mode === 'MOCK' ? 'mock' : 'real'}">${r.mode}</span></td>
+    <td>${r.available ? '是' : '否'}</td>
+    <td>${(r.missingConfig || []).map(x => `<code>${Rila.escapeHtml(x)}</code>`).join(' ') || '-'}</td>
+    <td class="hint">${Rila.escapeHtml(r.message || '')}</td></tr>`);
+  if (rowsData.some(r => r.mode === 'MOCK')) {
+    Rila.show($('banner'), '当前存在 <b>MOCK</b> 渠道：所有支付/退款为模拟，不产生真实资金。补齐商户参数后重启即可切换真实渠道。', 'warnbox');
+  } else {
+    Rila.show($('banner'), '全部渠道为 <b>REAL</b> 模式：将产生真实资金，请使用小额测试并核对账单。', 'errbox');
+  }
+}
+
+async function loadOrders() {
+  const list = await (await fetch('/demo/orders')).json();
+  rows($('orderRows'), list, o => `<tr>
+    <td><code>${Rila.escapeHtml(o.outTradeNo)}</code></td>
+    <td>${o.channel}/${o.scene}</td>
+    <td>${o.status}</td>
+    <td>${Rila.yuan(o.amount)}</td>
+    <td>${Rila.yuan(o.refundedAmount)}</td>
+    <td>${o.channelMode || '-'}</td>
+    <td class="hint">${Rila.escapeHtml(o.paidAt || o.createdAt)}</td></tr>`);
+}
+
+async function loadRefunds() {
+  const list = await (await fetch('/demo/refunds')).json();
+  rows($('refundRows'), list, r => `<tr>
+    <td><code>${Rila.escapeHtml(r.outRefundNo)}</code></td>
+    <td><code>${Rila.escapeHtml(r.outTradeNo)}</code></td>
+    <td>${r.status}</td>
+    <td>${Rila.yuan(r.refundAmount)}</td>
+    <td>${r.attemptCount}</td>
+    <td>${Rila.escapeHtml(r.channelRefundNo || '-')}</td></tr>`);
+}
+
+async function loadNotifies() {
+  const list = await (await fetch('/demo/notifies')).json();
+  rows($('notifyRows'), list, n => `<tr>
+    <td>${n.channel}</td>
+    <td><code>${Rila.escapeHtml(n.eventId)}</code></td>
+    <td>${Rila.escapeHtml(n.eventType || '-')}</td>
+    <td>${n.verifyResult}</td>
+    <td>${n.processStatus}</td>
+    <td class="hint">${Rila.escapeHtml(n.note || '')}</td></tr>`);
+}
+
+async function loadEvents() {
+  const data = await (await fetch('/demo/events')).json();
+  $('sinkStats').textContent = JSON.stringify(data.sinkStats);
+  rows($('eventRows'), data.outbox, e => `<tr>
+    <td>${e.eventType}</td>
+    <td><code>${Rila.escapeHtml(e.outTradeNo)}</code></td>
+    <td>${e.sequence}</td>
+    <td>${e.status}</td>
+    <td>${e.attempts}</td>
+    <td class="hint">${Rila.escapeHtml(e.lastError || '')}</td></tr>`);
+}
+
+async function loadDiffs(billDate) {
+  const date = billDate || $('billDate').value;
+  if (!date) return;
+  const res = await Rila.api('GET', '/v1/recons/diffs?billDate=' + encodeURIComponent(date));
+  const list = (res.data && res.data.list) || [];
+  rows($('diffRows'), list, d => `<tr>
+    <td>${d.diffType}</td>
+    <td><code>${Rila.escapeHtml(d.outTradeNo || '-')}</code></td>
+    <td>${Rila.yuan(d.localAmount)} ${Rila.escapeHtml(d.localStatus || '')}</td>
+    <td>${Rila.yuan(d.channelAmount)} ${Rila.escapeHtml(d.channelStatus || '')}</td>
+    <td>${d.handleStatus}</td></tr>`);
+}
+
+$('reconBtn').onclick = async () => {
+  const res = await Rila.api('POST', '/v1/recons', {
+    billDate: $('billDate').value,
+    channel: $('reconChannel').value,
+    billType: 'TRADE',
+    force: $('reconForce').value === 'true'
+  });
+  $('reconResult').style.display = 'block';
+  $('reconResult').textContent = JSON.stringify(res, null, 2);
+  if (res.success) {
+    Rila.show($('banner'), '对账任务已创建：' + res.data.taskId + '（异步执行，稍后自动刷新差异）', 'okbox');
+    setTimeout(async () => {
+      const t = await Rila.api('GET', '/v1/recons/' + res.data.taskId);
+      if (t.success) {
+        Rila.show($('banner'), '对账结果：' + t.data.status + '，渠道 ' + t.data.channelCount +
+          ' 笔 / 本地 ' + t.data.localCount + ' 笔 / 匹配 ' + t.data.matchedCount + ' 笔 / 差异 ' + t.data.diffCount + ' 笔', 'okbox');
+      }
+      loadDiffs();
+    }, 2500);
+    setTimeout(loadDiffs, 3200);
+  } else {
+    Rila.show($('banner'), res.code + ' ' + Rila.escapeHtml(res.message), 'errbox');
+  }
+};
+
+(async function init() {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  $('billDate').value = d.toISOString().slice(0, 10);
+  await Promise.all([loadChannels(), loadOrders(), loadRefunds(), loadNotifies(), loadEvents()]);
+  setInterval(() => {
+    loadChannels(); loadOrders(); loadRefunds(); loadNotifies(); loadEvents();
+  }, 3000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,148 @@
+server:
+  port: ${SERVER_PORT:8080}
+  forward-headers-strategy: framework
+
+spring:
+  application:
+    name: rilapay-backend
+  datasource:
+    url: jdbc:h2:file:./data/rilapay;MODE=MySQL;AUTO_RECONNECT=TRUE
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  jackson:
+    default-property-inclusion: non_null
+  web:
+    resources:
+      cache:
+        period: 0
+  mvc:
+    async:
+      request-timeout: 30000
+
+logging:
+  level:
+    root: INFO
+    com.graddu.rilapay: INFO
+
+# ============================================================================
+# Rilapay 统一支付网关配置
+# 全部商户参数均通过环境变量注入；空值 = 未配置，启动时会打印告警并落到 mock 渠道。
+# 逐项填写说明与示例值见 docs/08-environment-checklist-v0.1.md
+# ============================================================================
+rilapay:
+  # auto: 每个渠道独立判断（配置齐全走真实渠道，缺失则该渠道用 mock）
+  # mock: 强制全部走 mock（用于无密钥联调）
+  # real: 期望全部走真实渠道；若配置缺失，仍不阻塞启动，但会打印 ERROR 并回落 mock
+  channel-mode: ${RILAPAY_CHANNEL_MODE:auto}
+  # 给手机/扫码设备访问的地址（局域网真机测试时必填，如 http://192.168.1.10:8080）
+  public-base-url: ${RILAPAY_PUBLIC_BASE_URL:}
+
+  security:
+    # 是否校验调用方 RSA 签名（X-Signature）；关闭时仍校验时间戳与 nonce 防重放
+    api-signature-enabled: ${RILAPAY_API_SIGNATURE_ENABLED:false}
+    client-public-key: ${RILAPAY_CLIENT_PUBLIC_KEY:}
+    client-public-key-path: ${RILAPAY_CLIENT_PUBLIC_KEY_PATH:}
+    timestamp-skew-seconds: 300
+    nonce-ttl-seconds: 300
+    # 幂等键（Idempotency-Key）保留时长，落库后按 TTL 清理（02 §1.2）
+    idempotency-ttl-seconds: 86400
+    # 平台回调来源 IP 白名单，逗号分隔，支持精确 IP 与 CIDR（如 203.0.113.0/24）。
+    # 留空不拦截，但启动与首次回调都会写告警（NOTIFY_IP_WHITELIST_MISSING），不会静默放过。
+    notify-ip-whitelist: ${RILAPAY_NOTIFY_IP_WHITELIST:}
+    # 事件推送签名密钥（HMAC-SHA256），生产必须替换
+    event-secret: ${RILAPAY_EVENT_SECRET:dev-event-secret-change-me}
+    event-key-id: ${RILAPAY_EVENT_KEY_ID:k1}
+
+  # 限流与风险告警（02 §2.0 的单用户 5 QPS / 单 IP 30 QPS）
+  limit:
+    enabled: ${RILAPAY_LIMIT_ENABLED:true}
+    ip-qps: ${RILAPAY_LIMIT_IP_QPS:30}
+    user-qps: ${RILAPAY_LIMIT_USER_QPS:5}
+    retry-after-seconds: 1
+    # 单笔 ≥ 该值（分）写大额告警；同一 IP 在窗口内下单 ≥ burst-order-count 写高频告警
+    large-amount-threshold: ${RILAPAY_LARGE_AMOUNT_THRESHOLD:1000000}
+    burst-order-count: 10
+    burst-window-seconds: 60
+
+  # 渠道熔断：连续失败达到阈值后快速返回 50002，避免把故障渠道打死
+  circuit:
+    enabled: true
+    failure-threshold: 5
+    open-seconds: 30
+
+  # 每日账务平衡校验：默认每天 02:30（Asia/Shanghai）为每个渠道对 T-1 账单发起对账
+  recon:
+    daily-cron: ${RILAPAY_RECON_DAILY_CRON:0 30 2 * * *}
+
+  event:
+    # 业务方事件接收地址；留空则投递到内置演示接收端 /demo/event-sink
+    push-url: ${RILAPAY_EVENT_PUSH_URL:}
+    enabled: true
+    max-attempts: 8
+    retry-delay-seconds: 10,30,60,300,900,3600,10800,21600
+
+  compensation:
+    enabled: ${RILAPAY_COMPENSATION_ENABLED:true}
+    scan-interval-ms: ${RILAPAY_COMPENSATION_INTERVAL_MS:60000}
+    # 超过该秒数仍未支付的订单，补偿任务会主动查单，并按时关单
+    paying-timeout-seconds: 120
+    # 超过该秒数仍停在 PROCESSING 的退款单，补偿任务会主动查退款单纠偏（回调丢失兜底）
+    refund-timeout-seconds: 120
+
+  # ---------------------------- 微信支付 APIv3 ----------------------------
+  wechat:
+    mch-id: ${WECHAT_MCH_ID:}
+    api-v3-key: ${WECHAT_API_V3_KEY:}
+    merchant-serial-number: ${WECHAT_MERCHANT_SERIAL_NUMBER:}
+    # 商户 API 证书私钥（apiclient_key.pem）
+    merchant-private-key-path: ${WECHAT_MERCHANT_PRIVATE_KEY_PATH:}
+    # 平台证书模式：证书文件路径（与下面的公钥模式二选一）
+    platform-certificate-path: ${WECHAT_PLATFORM_CERTIFICATE_PATH:}
+    # 平台公钥模式（推荐，新商户）
+    platform-public-key-path: ${WECHAT_PLATFORM_PUBLIC_KEY_PATH:}
+    platform-public-key-id: ${WECHAT_PLATFORM_PUBLIC_KEY_ID:}
+    notify-url: ${WECHAT_NOTIFY_URL:}
+    # H5 支付域名 / JSAPI 授权目录 / 网页授权域名 / Native 网站域名（资质项，仅用于启动自检提示）
+    h5-domain: ${WECHAT_H5_DOMAIN:}
+    jsapi-auth-dir: ${WECHAT_JSAPI_AUTH_DIR:}
+    jsapi-oauth-domain: ${WECHAT_JSAPI_OAUTH_DOMAIN:}
+    native-site-domain: ${WECHAT_NATIVE_SITE_DOMAIN:}
+    # 各场景 AppID（必须与商户号完成绑定）
+    app-ids:
+      APP: ${WECHAT_APP_ID_APP:}
+      H5: ${WECHAT_APP_ID_H5:}
+      JSAPI: ${WECHAT_APP_ID_JSAPI:}
+      MINI_PROGRAM: ${WECHAT_APP_ID_MINI_PROGRAM:}
+      NATIVE: ${WECHAT_APP_ID_NATIVE:}
+
+  # --------------------------- 支付宝开放平台 ---------------------------
+  alipay:
+    app-id: ${ALIPAY_APP_ID:}
+    # 应用私钥（PKCS8，单行内容或文件路径二选一）
+    app-private-key: ${ALIPAY_APP_PRIVATE_KEY:}
+    app-private-key-path: ${ALIPAY_APP_PRIVATE_KEY_PATH:}
+    # 支付宝公钥（务必是「支付宝公钥」，不是应用公钥）
+    alipay-public-key: ${ALIPAY_PUBLIC_KEY:}
+    alipay-public-key-path: ${ALIPAY_PUBLIC_KEY_PATH:}
+    gateway-url: ${ALIPAY_GATEWAY_URL:https://openapi.alipay.com/gateway.do}
+    # 沙箱网关：https://openapi-sandbox.dl.alipaydev.com/gateway.do
+    sandbox: ${ALIPAY_SANDBOX:false}
+    notify-url: ${ALIPAY_NOTIFY_URL:}
+    return-url: ${ALIPAY_RETURN_URL:}
+    seller-id: ${ALIPAY_SELLER_ID:}
+    wap-return-url: ${ALIPAY_WAP_RETURN_URL:}
+
+  mock:
+    # 模拟支付/退款回调的投递延迟（毫秒），用于观察异步链路
+    notify-delay-ms: ${MOCK_NOTIFY_DELAY_MS:300}
+    # 模拟渠道接口耗时（毫秒）
+    latency-ms: ${MOCK_LATENCY_MS:20}

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>H5 移动端网页支付</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">H5 移动端网页支付</span>
+  <span class="nav"><a href="/index.html">首页</a><a href="/pc.html">PC 扫码</a><a href="/demo.html">看板</a></span>
+</div>
+<div class="wrap narrow">
+  <div id="banner"></div>
+  <div id="inapp" style="display:none" class="warnbox">
+    检测到微信内置浏览器：微信 H5 支付（MWEB）在此环境不可用，应改用 JSAPI。本 Demo 会直接返回 10004 以演示该限制。
+  </div>
+
+  <div class="card" id="formCard">
+    <h2>发起 H5 支付</h2>
+    <label>金额（元）</label>
+    <input id="amount" type="number" min="0.01" step="0.01" value="0.01">
+    <label>商品标题</label>
+    <input id="subject" value="Rilapay H5 测试商品">
+    <label>渠道</label>
+    <select id="channel">
+      <option value="WECHAT">微信支付（MWEB）</option>
+      <option value="ALIPAY">支付宝（手机网站支付）</option>
+    </select>
+    <div class="hint">商户订单号自动生成；H5 场景会带上 clientIp，微信 MWEB 下单必需。</div>
+    <button class="block" id="createBtn">发起支付</button>
+  </div>
+
+  <div class="card" id="orderCard" style="display:none">
+    <h2>订单状态 <span id="modeBadge" class="badge status"></span></h2>
+    <div class="kv">
+      <div class="k">订单号</div><div class="v" id="outTradeNo"></div>
+      <div class="k">状态</div><div class="v" id="status"></div>
+      <div class="k">金额 / 已退</div><div class="v" id="amounts"></div>
+      <div class="k">渠道单号</div><div class="v" id="channelTradeNo">-</div>
+    </div>
+    <div class="actions" id="payActions"></div>
+    <h3>channelParams</h3>
+    <pre id="params"></pre>
+    <div class="actions">
+      <button class="ghost" id="syncBtn">同步查单</button>
+      <button class="danger" id="closeBtn">关闭订单</button>
+    </div>
+  </div>
+
+  <div class="card" id="refundCard" style="display:none">
+    <h2>退款</h2>
+    <label>退款金额（元）</label>
+    <input id="refundAmount" type="number" min="0.01" step="0.01">
+    <button class="block" id="refundBtn">发起退款</button>
+    <pre id="refundResult" style="display:none"></pre>
+  </div>
+
+  <div class="footer">微信 H5 支付要求：已备案域名、支付目录/域名配置、Referer 合法、非微信内置浏览器。详见 docs/09-real-test-playbook-v0.1.md</div>
+</div>
+<script src="/app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+let currentOrder = null;
+let stopPoll = null;
+
+function updateBadge(mode) {
+  const el = $('modeBadge');
+  el.textContent = mode === 'MOCK' ? 'MOCK 模拟渠道' : 'REAL 真实渠道';
+  el.className = 'badge ' + (mode === 'MOCK' ? 'mock' : 'real');
+}
+
+function renderPayment(payment) {
+  currentOrder = payment;
+  $('orderCard').style.display = 'block';
+  $('outTradeNo').textContent = payment.outTradeNo;
+  $('status').textContent = payment.status;
+  $('amounts').textContent = Rila.yuan(payment.amount) + ' 元 / 已退 ' + Rila.yuan(payment.refundedAmount) + ' 元';
+  $('channelTradeNo').textContent = payment.channelTradeNo || '-';
+  $('params').textContent = JSON.stringify(payment.channelParams || {}, null, 2);
+  updateBadge(payment.channelMode);
+
+  const actions = $('payActions');
+  actions.innerHTML = '';
+  const cp = payment.channelParams || {};
+  if (payment.status === 'PAYING' || payment.status === 'INIT') {
+    if (cp.h5Url) {
+      const btn = document.createElement('button');
+      btn.textContent = '打开收银台 / 跳转微信 H5 支付';
+      btn.onclick = () => { location.href = cp.h5Url; };
+      actions.appendChild(btn);
+    }
+    if (cp.formHtml) {
+      const btn = document.createElement('button');
+      btn.textContent = '提交支付宝手机网站支付表单';
+      btn.onclick = () => {
+        const w = window.open('', '_self');
+        w.document.write(cp.formHtml);
+        w.document.close();
+      };
+      actions.appendChild(btn);
+    }
+    if (cp.redirectUrl) {
+      const btn = document.createElement('button');
+      btn.textContent = '跳转支付宝收银台';
+      btn.onclick = () => { location.href = cp.redirectUrl; };
+      actions.appendChild(btn);
+    }
+  }
+  const refundable = ['PAID', 'REFUNDING'].includes(payment.status);
+  $('refundCard').style.display = refundable ? 'block' : 'none';
+  if (refundable) $('refundAmount').value = Rila.yuan(payment.amount - payment.refundedAmount);
+}
+
+async function refresh(refreshFlag) {
+  if (!currentOrder) return true;
+  const res = await Rila.api('GET', '/v1/payments/' + encodeURIComponent(currentOrder.outTradeNo) + '?refresh=' + refreshFlag);
+  if (res.success) {
+    renderPayment(res.data.payment);
+    return ['PAID', 'CLOSED', 'REFUNDED', 'REFUNDING'].includes(res.data.payment.status);
+  }
+  return true;
+}
+
+function startPoll() {
+  if (stopPoll) stopPoll();
+  stopPoll = Rila.poll(async () => await refresh(true), 2000);
+}
+
+$('createBtn').onclick = async () => {
+  Rila.hide($('banner'));
+  const amount = Math.round(parseFloat($('amount').value) * 100);
+  const channel = $('channel').value;
+  const outTradeNo = Rila.newTradeNo(channel === 'WECHAT' ? 'W' : 'A');
+  const body = {
+    outTradeNo: outTradeNo,
+    channel: channel,
+    scene: 'H5',
+    amount: amount,
+    currency: 'CNY',
+    subject: $('subject').value || 'Rilapay H5 测试商品',
+    clientIp: '203.0.113.10',
+    returnUrl: location.origin + '/h5.html?outTradeNo=' + outTradeNo
+  };
+  const res = await Rila.api('POST', '/v1/payments', body);
+  if (!res.success) {
+    Rila.show($('banner'), '<b>' + res.code + '</b> ' + Rila.escapeHtml(res.message) +
+      (res.data ? '<br><code>' + Rila.escapeHtml(JSON.stringify(res.data)) + '</code>' : ''), 'errbox');
+    return;
+  }
+  renderPayment(res.data.payment);
+  history.replaceState(null, '', '/h5.html?outTradeNo=' + outTradeNo);
+  startPoll();
+};
+
+$('syncBtn').onclick = async () => {
+  if (!currentOrder) return;
+  const res = await Rila.api('POST', '/v1/payments/' + encodeURIComponent(currentOrder.outTradeNo) + '/sync');
+  if (res.success) {
+    renderPayment(res.data.payment);
+    Rila.show($('banner'), '同步完成：状态 ' + res.data.payment.status + '，是否变化：' + (res.data.changed ? '是' : '否'), 'okbox');
+  } else {
+    Rila.show($('banner'), res.code + ' ' + Rila.escapeHtml(res.message), 'errbox');
+  }
+};
+
+$('closeBtn').onclick = async () => {
+  if (!currentOrder) return;
+  const res = await Rila.api('POST', '/v1/payments/' + encodeURIComponent(currentOrder.outTradeNo) + '/close', { reason: 'USER_CANCEL' });
+  if (res.success) {
+    renderPayment(res.data.payment);
+    Rila.show($('banner'), '关单结果：' + (res.data.closed ? '已关闭' : '订单已关闭（幂等）'), 'okbox');
+  } else {
+    Rila.show($('banner'), res.code + ' ' + Rila.escapeHtml(res.message), 'errbox');
+  }
+};
+
+$('refundBtn').onclick = async () => {
+  if (!currentOrder) return;
+  const cents = Math.round(parseFloat($('refundAmount').value) * 100);
+  const body = {
+    outRefundNo: Rila.newTradeNo('R'),
+    outTradeNo: currentOrder.outTradeNo,
+    refundAmount: cents,
+    totalAmount: currentOrder.paidAmount || currentOrder.amount,
+    reason: 'H5 demo 退款'
+  };
+  const res = await Rila.api('POST', '/v1/refunds', body);
+  const box = $('refundResult');
+  box.style.display = 'block';
+  box.textContent = JSON.stringify(res, null, 2);
+  if (res.success) {
+    Rila.show($('banner'), '退款已受理：' + res.data.refund.status + '（渠道异步回调后更新为 SUCCESS）', 'okbox');
+    startPoll();
+  } else {
+    Rila.show($('banner'), res.code + ' ' + Rila.escapeHtml(res.message), 'errbox');
+  }
+};
+
+(async function init() {
+  if (navigator.userAgent.toLowerCase().includes('micromessenger')) {
+    $('inapp').style.display = 'block';
+  }
+  const resume = params.get('outTradeNo');
+  if (resume) {
+    const res = await Rila.api('GET', '/v1/payments/' + encodeURIComponent(resume) + '?refresh=true');
+    if (res.success) {
+      renderPayment(res.data.payment);
+      startPoll();
+    }
+  }
+  const caps = await Rila.api('GET', '/v1/capabilities?scene=H5');
+  if (caps.success && caps.data.channels.length) {
+    const modes = caps.data.channels.map(c => c.channel + '=' + c.mode).join('，');
+    Rila.show($('banner'), '当前渠道模式：' + Rila.escapeHtml(modes), 'warnbox');
+  }
+})();
+</script>
+</body>
+</html>

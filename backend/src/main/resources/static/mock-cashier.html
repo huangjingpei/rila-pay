@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>模拟收银台（MOCK）</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">模拟收银台</span>
+  <span class="nav"><a href="/demo.html">联调看板</a></span>
+</div>
+<div class="wrap narrow">
+  <div class="warnbox"><b>MOCK 渠道</b>：本页模拟用户在微信/支付宝收银台的操作，会产生与真实平台同结构的签名回调，但<b>不产生真实资金</b>。</div>
+  <div id="banner"></div>
+
+  <div class="card">
+    <h2>订单信息</h2>
+    <div class="kv">
+      <div class="k">渠道</div><div class="v" id="channel">-</div>
+      <div class="k">订单号</div><div class="v" id="outTradeNo">-</div>
+      <div class="k">场景</div><div class="v" id="scene">-</div>
+      <div class="k">金额</div><div class="v" id="amount">-</div>
+      <div class="k">本地状态</div><div class="v" id="status">-</div>
+      <div class="k">渠道侧状态</div><div class="v" id="channelStatus">-</div>
+    </div>
+    <button class="block" id="payBtn">确认支付（发送回调）</button>
+    <div class="actions">
+      <button class="ghost" id="noNotifyBtn">支付成功但不发回调</button>
+      <button class="ghost" id="dupBtn">连续投递 3 次回调</button>
+      <button class="ghost" id="afterCloseBtn">关单后补发成功回调</button>
+    </div>
+    <div class="actions">
+      <button class="danger" id="failBtn">用户放弃支付</button>
+      <button class="danger" id="closeBtn">关闭订单</button>
+    </div>
+    <pre id="result" style="display:none"></pre>
+  </div>
+
+  <div class="card">
+    <h2>说明</h2>
+    <p class="hint">
+      • 「支付成功但不发回调」用于演示回调丢失导致的掉单，可在联调看板触发对账，观察 CHANNEL_ONLY 差异；补偿任务也会在超时后主动查单纠正。<br>
+      • 「连续投递 3 次回调」使用同一 eventId / notify_id，用于验证幂等表去重。<br>
+      • 「关单后补发成功回调」会触发 payment.abnormal 事件，验证异常订单告警。<br>
+      • 退款由商户页发起，mock 渠道会异步回投退款成功/失败通知。
+    </p>
+  </div>
+  <div class="footer"><a id="backLink" href="/index.html">返回商户页面</a></div>
+</div>
+<script src="/app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const channel = q.get('channel') || 'WECHAT';
+const outTradeNo = q.get('outTradeNo') || '';
+const amount = q.get('amount') || '';
+const scene = q.get('scene') || 'NATIVE';
+
+async function loadOrder() {
+  if (!outTradeNo) {
+    Rila.show($('banner'), '缺少 outTradeNo 参数，请从商户页面进入。', 'errbox');
+    return;
+  }
+  const resp = await fetch('/mock/order?channel=' + encodeURIComponent(channel) + '&outTradeNo=' + encodeURIComponent(outTradeNo));
+  const data = await resp.json();
+  if (!resp.ok) {
+    Rila.show($('banner'), Rila.escapeHtml(data.message || JSON.stringify(data)), 'errbox');
+    return;
+  }
+  $('channel').textContent = data.channel;
+  $('outTradeNo').textContent = data.outTradeNo;
+  $('scene').textContent = data.scene;
+  $('amount').textContent = Rila.yuan(data.amount) + ' 元';
+  $('status').textContent = data.status;
+  $('channelStatus').textContent = data.channelSideStatus || '-';
+  if (data.returnUrl) {
+    $('backLink').href = data.returnUrl;
+  } else {
+    $('backLink').href = '/h5.html?outTradeNo=' + encodeURIComponent(outTradeNo);
+  }
+}
+
+async function action(name) {
+  const btnIds = ['payBtn', 'noNotifyBtn', 'dupBtn', 'afterCloseBtn', 'failBtn', 'closeBtn'];
+  btnIds.forEach(id => $(id).disabled = true);
+  try {
+    const res = await Rila.api('POST', '/mock/action', {
+      channel: channel, outTradeNo: outTradeNo, amount: amount, scene: scene, action: name
+    });
+    $('result').style.display = 'block';
+    $('result').textContent = JSON.stringify(res, null, 2);
+    if (res.code === '0') {
+      Rila.show($('banner'), Rila.escapeHtml(res.message) + '（已投递回调：' + res.notifySent + ' 次）', 'okbox');
+    } else {
+      Rila.show($('banner'), Rila.escapeHtml(res.message || res.code), 'errbox');
+    }
+    await loadOrder();
+  } finally {
+    btnIds.forEach(id => $(id).disabled = false);
+  }
+}
+
+$('payBtn').onclick = () => action('PAY_SUCCESS');
+$('noNotifyBtn').onclick = () => action('PAY_SUCCESS_NO_NOTIFY');
+$('dupBtn').onclick = () => action('PAY_SUCCESS_DUPLICATE');
+$('afterCloseBtn').onclick = () => action('PAY_SUCCESS_AFTER_CLOSE');
+$('failBtn').onclick = () => action('PAY_FAIL');
+$('closeBtn').onclick = () => action('CLOSE');
+
+loadOrder();
+</script>
+</body>
+</html>

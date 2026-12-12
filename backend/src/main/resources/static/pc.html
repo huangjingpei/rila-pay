@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PC 扫码支付</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">PC 扫码支付（Native / 当面付）</span>
+  <span class="nav"><a href="/index.html">首页</a><a href="/h5.html">H5 支付</a><a href="/demo.html">看板</a></span>
+</div>
+<div class="wrap">
+  <div id="banner"></div>
+  <div class="card">
+    <h2>发起扫码支付</h2>
+    <div class="row">
+      <div>
+        <label>金额（元）</label>
+        <input id="amount" type="number" min="0.01" step="0.01" value="0.01">
+      </div>
+      <div>
+        <label>商品标题</label>
+        <input id="subject" value="Rilapay PC 扫码测试">
+      </div>
+      <div>
+        <label>渠道</label>
+        <select id="channel">
+          <option value="WECHAT">微信 Native 支付</option>
+          <option value="ALIPAY">支付宝当面付</option>
+        </select>
+      </div>
+    </div>
+    <button class="block" id="createBtn">生成收款码</button>
+    <div class="hint">真实模式：微信返回 codeUrl（weixin://wxpay/...），支付宝返回 qr_code；本 Demo 由服务端生成二维码图片，不依赖前端 CDN。</div>
+  </div>
+
+  <div class="card" id="qrCard" style="display:none">
+    <h2>扫码支付 <span id="modeBadge" class="badge status"></span></h2>
+    <div class="row">
+      <div style="text-align:center">
+        <img id="qrImg" class="qr" alt="支付二维码">
+        <div class="hint" id="qrHint"></div>
+      </div>
+      <div>
+        <div class="kv">
+          <div class="k">订单号</div><div class="v" id="outTradeNo"></div>
+          <div class="k">状态</div><div class="v" id="status"></div>
+          <div class="k">金额 / 已退</div><div class="v" id="amounts"></div>
+          <div class="k">渠道单号</div><div class="v" id="channelTradeNo">-</div>
+        </div>
+        <div class="actions">
+          <button class="ghost" id="mockBtn">模拟扫码（打开模拟收银台）</button>
+          <button class="ghost" id="syncBtn">同步查单</button>
+          <button class="danger" id="closeBtn">关闭订单</button>
+        </div>
+        <h3>channelParams</h3>
+        <pre id="params"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="refundCard" style="display:none">
+    <h2>退款</h2>
+    <div class="row">
+      <div>
+        <label>退款金额（元）</label>
+        <input id="refundAmount" type="number" min="0.01" step="0.01">
+      </div>
+      <div>
+        <label>退款原因</label>
+        <input id="refundReason" value="PC demo 退款">
+      </div>
+    </div>
+    <button class="block" id="refundBtn">发起退款</button>
+    <pre id="refundResult" style="display:none"></pre>
+  </div>
+
+  <div class="card">
+    <h2>真机扫码提示</h2>
+    <p class="hint">
+      手机扫描二维码时，二维码内容必须是手机可访问的地址。局域网真机测试请设置
+      <code>RILAPAY_PUBLIC_BASE_URL=http://你的电脑IP:8080</code> 后重启，再重新生成收款码。
+      真实渠道的 codeUrl 由微信/支付宝提供，与本站地址无关。
+    </p>
+  </div>
+</div>
+<script src="/app.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let currentOrder = null;
+let stopPoll = null;
+
+function updateBadge(mode) {
+  const el = $('modeBadge');
+  el.textContent = mode === 'MOCK' ? 'MOCK 模拟渠道' : 'REAL 真实渠道';
+  el.className = 'badge ' + (mode === 'MOCK' ? 'mock' : 'real');
+}
+
+function renderPayment(payment) {
+  currentOrder = payment;
+  $('qrCard').style.display = 'block';
+  $('outTradeNo').textContent = payment.outTradeNo;
+  $('status').textContent = payment.status;
+  $('amounts').textContent = Rila.yuan(payment.amount) + ' 元 / 已退 ' + Rila.yuan(payment.refundedAmount) + ' 元';
+  $('channelTradeNo').textContent = payment.channelTradeNo || '-';
+  $('params').textContent = JSON.stringify(payment.channelParams || {}, null, 2);
+  updateBadge(payment.channelMode);
+
+  const cp = payment.channelParams || {};
+  const code = cp.codeUrl || cp.qrCode;
+  if (code) {
+    $('qrImg').src = '/api/qr.png?text=' + encodeURIComponent(code) + '&size=260';
+    $('qrHint').textContent = code;
+  }
+  if (payment.channelMode === 'MOCK') {
+    $('mockBtn').style.display = 'inline-block';
+  } else {
+    $('mockBtn').style.display = 'none';
+  }
+  const refundable = ['PAID', 'REFUNDING'].includes(payment.status);
+  $('refundCard').style.display = refundable ? 'block' : 'none';
+  if (refundable) $('refundAmount').value = Rila.yuan(payment.amount - payment.refundedAmount);
+}
+
+async function refresh(flag) {
+  if (!currentOrder) return true;
+  const res = await Rila.api('GET', '/v1/payments/' + encodeURIComponent(currentOrder.outTradeNo) + '?refresh=' + flag);
+  if (res.success) {
+    renderPayment(res.data.payment);
+    return ['PAID', 'CLOSED', 'REFUNDED', 'REFUNDING'].includes(res.data.payment.status);
+  }
+  return true;
+}
+
+function startPoll() {
+  if (stopPoll) stopPoll();
+  stopPoll = Rila.poll(async () => await refresh(true), 2000);
+}
+
+$('createBtn').onclick = async () => {
+  Rila.hide($('banner'));
+  const amount = Math.round(parseFloat($('amount').value) * 100);
+  const channel = $('channel').value;
+  const outTradeNo = Rila.newTradeNo(channel === 'WECHAT' ? 'N' : 'Q');
+  const res = await Rila.api('POST', '/v1/payments', {
+    outTradeNo: outTradeNo,
+    channel: channel,
+    scene: 'NATIVE',
+    amount: amount,
+    currency: 'CNY',
+    subject: $('subject').value || 'Rilapay PC 扫码测试'
+  });
+  if (!res.success) {
+    Rila.show($('banner'), '<b>' + res.code + '</b> ' + Rila.escapeHtml(res.message) +
+      (res.data ? '<br><code>' + Rila.escapeHtml(JSON.stringify(res.data)) + '</code>' : ''), 'errbox');
+    return;
+  }
+  renderPayment(res.data.payment);
+  startPoll();
+};
+
+$('mockBtn').onclick = () => {
+  const cp = currentOrder.channelParams || {};
+  const url = cp.codeUrl || cp.qrCode || cp._cashierUrl;
+  if (url) window.open(url, '_blank');
+};
+
+$('syncBtn').onclick = async () => {
+  const res = await Rila.api('POST', '/v1/payments/' + encodeURIComponent(currentOrder.outTradeNo) + '/sync');
+  if (res.success) {
+    renderPayment(res.data.payment);
+    Rila.show($('banner'), '同步完成：' + res.data.previousStatus + ' → ' + res.data.payment.status, 'okbox');
+  } else {
+    Rila.show($('banner'), res.code + ' ' + Rila.escapeHtml(res.message), 'errbox');
+  }
+};
+
+$('closeBtn').onclick = async () => {
+  const res = await Rila.api('POST', '/v1/payments/' + encodeURIComponent(currentOrder.outTradeNo) + '/close', { reason: 'USER_CANCEL' });
+  if (res.success) {
+    renderPayment(res.data.payment);
+    Rila.show($('banner'), '关单结果：' + (res.data.closed ? '已关闭' : '已关闭（幂等）'), 'okbox');
+  } else {
+    Rila.show($('banner'), res.code + ' ' + Rila.escapeHtml(res.message), 'errbox');
+  }
+};
+
+$('refundBtn').onclick = async () => {
+  const cents = Math.round(parseFloat($('refundAmount').value) * 100);
+  const res = await Rila.api('POST', '/v1/refunds', {
+    outRefundNo: Rila.newTradeNo('R'),
+    outTradeNo: currentOrder.outTradeNo,
+    refundAmount: cents,
+    totalAmount: currentOrder.paidAmount || currentOrder.amount,
+    reason: $('refundReason').value
+  });
+  const box = $('refundResult');
+  box.style.display = 'block';
+  box.textContent = JSON.stringify(res, null, 2);
+  if (res.success) {
+    Rila.show($('banner'), '退款已受理：' + res.data.refund.status, 'okbox');
+    startPoll();
+  } else {
+    Rila.show($('banner'), res.code + ' ' + Rila.escapeHtml(res.message), 'errbox');
+  }
+};
+
+(async function () {
+  const caps = await Rila.api('GET', '/v1/capabilities?scene=NATIVE');
+  if (caps.success && caps.data.channels.length) {
+    Rila.show($('banner'), '当前渠道模式：' + caps.data.channels.map(c => c.channel + '=' + c.mode).join('，'), 'warnbox');
+  }
+})();
+</script>
+</body>
+</html>

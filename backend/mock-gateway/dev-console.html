@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rilapay Stub 网关 · 联调控制台</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; margin: 0; background: #f5f6f8; color: #1f2329; }
+  header { background: #1f2329; color: #fff; padding: 14px 20px; }
+  header h1 { font-size: 16px; margin: 0 0 4px; font-weight: 600; }
+  header p { margin: 0; font-size: 12px; color: #b8bec9; }
+  main { padding: 16px 20px 40px; max-width: 1100px; }
+  .card { background: #fff; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { font-size: 14px; margin: 0 0 10px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: #646a73; gap: 4px; }
+  input, select { padding: 6px 8px; border: 1px solid #d0d3d9; border-radius: 4px; font-size: 13px; min-width: 120px; }
+  button { padding: 7px 14px; border: 1px solid #3370ff; background: #3370ff; color: #fff; border-radius: 4px; font-size: 13px; cursor: pointer; }
+  button.ghost { background: #fff; color: #3370ff; }
+  button.danger { background: #d83931; border-color: #d83931; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
+  th { color: #646a73; font-weight: 500; background: #fafbfc; }
+  code { font-family: Consolas, monospace; font-size: 11px; }
+  pre { background: #1f2329; color: #d6e0ff; padding: 12px; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 320px; }
+  .hint { font-size: 12px; color: #8f959e; margin-top: 8px; line-height: 1.6; }
+  .status-PAID { color: #2ea121; font-weight: 600; }
+  .status-PAYING { color: #e37318; font-weight: 600; }
+  .status-CLOSED { color: #8f959e; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rilapay 统一支付网关 Stub · 联调控制台</h1>
+  <p>仅用于三端 Demo 打通端内流程；不调用微信/支付宝，不产生真实资金。响应结构遵循《02-unified-payment-api-v0.1.md》。</p>
+</header>
+<main>
+  <div class="card">
+    <h2>1. 手工造单（等价于端侧调用 P1 POST /v1/payments）</h2>
+    <div class="row">
+      <label>outTradeNo<input id="orderNo" placeholder="留空自动生成" /></label>
+      <label>channel
+        <select id="channel"><option>WECHAT</option><option>ALIPAY</option></select>
+      </label>
+      <label>scene
+        <select id="scene">
+          <option>MINI_PROGRAM</option><option>JSAPI</option><option>APP</option><option>H5</option><option>NATIVE</option>
+        </select>
+      </label>
+      <label>amount（分）<input id="amount" type="number" value="1" min="1" /></label>
+      <label>openId（JSAPI/小程序必填）<input id="openId" value="oSTUB_OPENID_0001" /></label>
+      <label>clientIp（H5 必填）<input id="clientIp" value="203.0.113.10" /></label>
+      <button id="btnCreate">创建支付</button>
+    </div>
+    <div class="hint">端侧 Demo 用真实接口下单后，这里也能看到对应订单并触发「模拟支付成功 / 关闭」。</div>
+  </div>
+
+  <div class="card">
+    <h2>2. 订单列表（模拟平台回调）</h2>
+    <div class="row" style="margin-bottom:10px">
+      <button class="ghost" id="btnRefresh">刷新列表</button>
+      <button class="ghost danger" id="btnReset">清空 Stub 数据</button>
+      <span class="hint" id="tip"></span>
+    </div>
+    <table>
+      <thead><tr><th>outTradeNo</th><th>channel</th><th>scene</th><th>status</th><th>amount(分)</th><th>paidAmount</th><th>createdAt</th><th>操作</th></tr></thead>
+      <tbody id="tbody"><tr><td colspan="8" class="hint">暂无订单</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>3. 最近一次响应</h2>
+    <pre id="output">—</pre>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const output = $('output');
+let seq = 0;
+
+function headers(body) {
+  // 与端侧 Stub 模式一致：占位签名 + 契约要求的公共头
+  const ts = String(Math.floor(Date.now() / 1000));
+  return {
+    'Content-Type': 'application/json',
+    'X-Request-Id': 'console-' + Date.now() + '-' + (seq++),
+    'X-Timestamp': ts,
+    'X-Nonce': Math.random().toString(36).slice(2) + Date.now().toString(36),
+    'X-Signature': 'STUB',
+    'Idempotency-Key': 'console-' + Date.now(),
+  };
+}
+
+async function call(method, path, body) {
+  const res = await fetch('http://' + location.host + path, {
+    method,
+    headers: headers(),
+    body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+  });
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch (e) { data = text; }
+  output.textContent = 'HTTP ' + res.status + '\n' + JSON.stringify(data, null, 2);
+  return data;
+}
+
+function fmtTime(v) { return v ? v.replace('T', ' ').slice(0, 19) : '-'; }
+
+async function loadList() {
+  const res = await fetch('/v1/dev/payments');
+  const data = await res.json();
+  const list = data.list || [];
+  const tbody = $('tbody');
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="hint">暂无订单</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map((p) => `
+    <tr>
+      <td><code>${p.outTradeNo}</code></td>
+      <td>${p.channel}</td>
+      <td>${p.scene}</td>
+      <td class="status-${p.status}">${p.status}</td>
+      <td>${p.amount}</td>
+      <td>${p.paidAmount}</td>
+      <td>${fmtTime(p.createdAt)}</td>
+      <td>
+        <button data-settle="${p.outTradeNo}">模拟支付成功</button>
+        <button class="ghost" data-close="${p.outTradeNo}">关闭订单</button>
+      </td>
+    </tr>`).join('');
+  tbody.querySelectorAll('[data-settle]').forEach((btn) => {
+    btn.onclick = () => call('POST', '/v1/dev/payments/' + btn.dataset.settle + '/settle', { status: 'PAID' }).then(loadList);
+  });
+  tbody.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.onclick = () => call('POST', '/v1/dev/payments/' + btn.dataset.close + '/settle', { status: 'CLOSED' }).then(loadList);
+  });
+}
+
+$('btnCreate').onclick = async () => {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const auto = 'R' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) +
+    pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) +
+    Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, '0');
+  const body = {
+    outTradeNo: $('orderNo').value.trim() || auto,
+    channel: $('channel').value,
+    scene: $('scene').value,
+    amount: Number($('amount').value || 1),
+    currency: 'CNY',
+    subject: 'Stub 联调订单',
+    openId: $('openId').value.trim() || undefined,
+    clientIp: $('clientIp').value.trim() || undefined,
+  };
+  await call('POST', '/v1/payments', body);
+  loadList();
+};
+
+$('btnRefresh').onclick = loadList;
+$('btnReset').onclick = async () => {
+  await fetch('/v1/dev/reset', { method: 'POST' });
+  $('tip').textContent = '已清空';
+  loadList();
+};
+
+loadList();
+</script>
+</body>
+</html>

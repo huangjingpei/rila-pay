@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rilapay 统一支付 Demo</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">Rilapay 统一支付 Demo</span>
+  <span class="nav">
+    <a href="/h5.html">H5 支付</a>
+    <a href="/pc.html">PC 扫码</a>
+    <a href="/demo.html">联调看板</a>
+  </span>
+</div>
+<div class="wrap narrow">
+  <div id="banner"></div>
+  <div class="card">
+    <h2>选择测试入口</h2>
+    <p class="hint">当前渠道模式会随响应头与服务端日志给出。MOCK 模式不产生真实资金；补齐商户参数后重启即切换真实渠道。</p>
+    <div class="actions">
+      <button onclick="location.href='/h5.html'">H5 移动端网页支付</button>
+      <button class="ghost" onclick="location.href='/pc.html'">PC 扫码支付</button>
+      <button class="ghost" onclick="location.href='/demo.html'">联调看板</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>渠道状态</h2>
+    <table><thead><tr><th>渠道</th><th>模式</th><th>可用</th><th>缺失配置</th></tr></thead><tbody id="channels"></tbody></table>
+  </div>
+  <div class="footer">接口契约见 docs/02-unified-payment-api-v0.1.md，配置与资质见 docs/08-environment-checklist-v0.1.md</div>
+</div>
+<script src="/app.js"></script>
+<script>
+(async function () {
+  const rows = await (await fetch('/demo/channel-status')).json();
+  const tbody = document.getElementById('channels');
+  const anyMock = rows.some(r => r.mode === 'MOCK');
+  if (anyMock) {
+    Rila.show(document.getElementById('banner'),
+      '<b>当前存在 MOCK 渠道</b>：支付/退款为模拟，不会产生真实资金。补齐环境变量后重启即可切换真实渠道，代码无需改动。', 'warnbox');
+  }
+  tbody.innerHTML = rows.map(r => `<tr>
+      <td>${Rila.escapeHtml(r.channel)}</td>
+      <td><span class="badge ${r.mode === 'MOCK' ? 'mock' : 'real'}">${r.mode}</span></td>
+      <td>${r.available ? '是' : '否'}</td>
+      <td>${(r.missingConfig || []).map(x => `<code>${Rila.escapeHtml(x)}</code>`).join(' ') || '-'}</td>
+    </tr>`).join('');
+})();
+</script>
+</body>
+</html>
