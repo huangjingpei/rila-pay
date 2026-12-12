@@ -1,0 +1,59 @@
+# ---------------------------------------------------------------- 构建产物
+target/
+build/
+out/
+dist/
+bin/
+obj/
+*.class
+*.jar
+*.war
+*.apk
+*.aab
+*.aar
+.gradle/
+local.properties
+
+# ---------------------------------------------------------------- 依赖目录
+node_modules/
+package-lock.json.bak
+
+# ---------------------------------------------------------------- 本地运行时数据
+# H2 文件库、渠道账单下载、本地日志一律不入库（含真实交易数据）
+backend/data/
+*.mv.db
+*.trace.db
+*.log
+*.err
+hs_err_pid*.log
+
+# ---------------------------------------------------------------- IDE / 编辑器 / Agent
+.idea/
+*.iml
+.vscode/
+.trae/
+.DS_Store
+Thumbs.db
+
+# ---------------------------------------------------------------- 证书 / 密钥 / 真实配置（永不入库）
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.cer
+*.crt
+*.der
+*.p8
+secrets/
+*.secret
+
+# 本地真实配置：只提交 src/main/resources/application.yml（全部为占位与环境变量引用）
+application-local.yml
+application-local.yaml
+application-prod.yml
+application-prod.yaml
+.env
+.env.*
+!.env.example
