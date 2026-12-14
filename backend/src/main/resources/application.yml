@@ -78,10 +78,11 @@ rilapay:
     burst-window-seconds: 60
 
   # 渠道熔断：连续失败达到阈值后快速返回 50002，避免把故障渠道打死
+  # 网关瞬时错误（504/HTML/5xx）标记为 circuitRelevant=false，不计入连续失败
   circuit:
     enabled: true
-    failure-threshold: 5
-    open-seconds: 30
+    failure-threshold: ${RILAPAY_CIRCUIT_FAILURE_THRESHOLD:10}
+    open-seconds: ${RILAPAY_CIRCUIT_OPEN_SECONDS:30}
 
   # 每日账务平衡校验：默认每天 02:30（Asia/Shanghai）为每个渠道对 T-1 账单发起对账
   recon:
@@ -96,7 +97,8 @@ rilapay:
 
   compensation:
     enabled: ${RILAPAY_COMPENSATION_ENABLED:true}
-    scan-interval-ms: ${RILAPAY_COMPENSATION_INTERVAL_MS:60000}
+    # 60s → 15s：缩短「支付宝已成交但系统仍显示支付中」的窗口（回调丢失时靠补偿查单兜底）
+    scan-interval-ms: ${RILAPAY_COMPENSATION_INTERVAL_MS:15000}
     # 超过该秒数仍未支付的订单，补偿任务会主动查单，并按时关单
     paying-timeout-seconds: 120
     # 超过该秒数仍停在 PROCESSING 的退款单，补偿任务会主动查退款单纠偏（回调丢失兜底）

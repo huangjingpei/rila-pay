@@ -71,7 +71,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -435,16 +437,54 @@ public class AlipayAdapter implements PaymentChannelAdapter {
     }
 
     private ChannelException mapException(AlipayApiException e, String action) {
-        String message = e.getMessage() == null ? "" : e.getMessage();
-        if (message.toLowerCase().contains("timeout") || message.toLowerCase().contains("timed out")) {
+        return classifyException(e.getMessage(), action);
+    }
+
+    /**
+     * 把 SDK 原始异常文本分类为带熔断标记的渠道错误（供单测直接覆盖）。
+     *
+     * 关键顺序：网关级瞬时错误必须先于超时/签名判断。支付宝沙箱网关不稳时会返回
+     * 「504 Gateway Time-out」或一整页 HTML 错误页，这类是基础设施抖动，不是渠道不可用；
+     * 若按普通失败计数，连续 5 次就会踢开熔断并向所有下单请求返回 50002。
+     */
+    static ChannelException classifyException(String rawMessage, String action) {
+        String message = rawMessage == null ? "" : rawMessage;
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (isGatewayTransient(message)) {
+            log.warn("支付宝{}遇到网关瞬时错误（不计入熔断）: {}", action, message);
+            return new ChannelException(ChannelError.transientOf(ApiCode.CHANNEL_TIMEOUT,
+                    "GATEWAY_TRANSIENT", action + "网关瞬时错误: " + message));
+        }
+        if (lower.contains("timeout") || lower.contains("timed out")) {
             return new ChannelException(ChannelError.of(ApiCode.CHANNEL_TIMEOUT, "TIMEOUT", action + "超时"));
         }
         log.warn("支付宝{}异常: {}", action, message);
-        if (message.contains("certificate") || message.contains("sign")) {
+        // 签名/证书必须精确匹配：原先 message.contains("sign") 会把含 "sign" 子串的
+        // 网关文本（design/signal/assignment…）误判成签名错误，掩盖真实故障。
+        if (lower.contains("invalid-signature") || lower.contains("invalid signature")
+                || lower.contains("check sign") || lower.contains("sign error")
+                || lower.contains("signature error") || lower.contains("certificate")
+                || lower.contains("invalid cert") || lower.contains("cert error")) {
             return new ChannelException(ChannelError.of(ApiCode.CHANNEL_SIGN_ERROR, "SIGN_ERROR", message));
         }
         return new ChannelException(ChannelError.of(ApiCode.CHANNEL_FAILED, "UNKNOWN", message));
     }
+
+    /** 网关级瞬时错误：HTTP 5xx、网关超时文案、网关返回的 HTML 错误页。 */
+    static boolean isGatewayTransient(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (lower.contains("gateway time-out") || lower.contains("gateway timeout")
+                || lower.contains("bad gateway") || lower.contains("service unavailable")
+                || lower.contains("<html") || lower.contains("<!doctype html")) {
+            return true;
+        }
+        return HTTP_5XX.matcher(message).find();
+    }
+
+    private static final Pattern HTTP_5XX = Pattern.compile("(?<![0-9])5[0-2][0-9](?![0-9])");
 
     private String subject(PrepayCommand command) {
         String text = notBlank(command.subject()) ? command.subject() : command.outTradeNo();

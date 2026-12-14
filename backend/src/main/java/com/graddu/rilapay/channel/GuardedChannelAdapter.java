@@ -48,9 +48,12 @@ public class GuardedChannelAdapter implements PaymentChannelAdapter {
             breaker.recordSuccess(delegate.channel());
             return result;
         } catch (ChannelException e) {
-            if (e.error().code() == ApiCode.CHANNEL_TIMEOUT
-                    || e.error().code() == ApiCode.CHANNEL_FAILED
-                    || e.error().code() == ApiCode.DEPENDENCY_UNAVAILABLE) {
+            // 网关级瞬时错误标记为 circuitRelevant=false，不计入熔断：沙箱/生产网关偶发 504
+            // 不代表渠道不可用，误计数会踢开熔断并向所有请求返回 50002。
+            if (e.error().circuitRelevant()
+                    && (e.error().code() == ApiCode.CHANNEL_TIMEOUT
+                        || e.error().code() == ApiCode.CHANNEL_FAILED
+                        || e.error().code() == ApiCode.DEPENDENCY_UNAVAILABLE)) {
                 breaker.recordFailure(delegate.channel());
             }
             throw e;

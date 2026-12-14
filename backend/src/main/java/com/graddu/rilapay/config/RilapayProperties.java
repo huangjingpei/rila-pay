@@ -81,8 +81,8 @@ public class RilapayProperties {
     @Setter
     public static class Circuit {
         private boolean enabled = true;
-        /** 连续失败多少次打开熔断。 */
-        private int failureThreshold = 5;
+        /** 连续失败多少次打开熔断。调高以避免网关抖动误触发；瞬时错误已不计入。 */
+        private int failureThreshold = 10;
         /** 熔断打开时长（秒），期间直接返回 50002 不再打渠道。 */
         private int openSeconds = 30;
     }
