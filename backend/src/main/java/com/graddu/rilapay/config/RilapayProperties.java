@@ -29,6 +29,7 @@ public class RilapayProperties {
     private final Compensation compensation = new Compensation();
     private final Limit limit = new Limit();
     private final Circuit circuit = new Circuit();
+    private final Console console = new Console();
 
     @Getter
     @Setter
@@ -134,5 +135,12 @@ public class RilapayProperties {
         private long scanIntervalMs = 60_000;
         private int payingTimeoutSeconds = 120;
         private int refundTimeoutSeconds = 120;
+    }
+
+    @Getter
+    @Setter
+    public static class Console {
+        /** 控制台访问令牌；为空时 /api/console/** 全部拒绝（fail-closed）。 */
+        private String adminToken = "";
     }
 }

@@ -3,6 +3,7 @@ package com.graddu.rilapay.domain.repository;
 import com.graddu.rilapay.domain.entity.RefundOrder;
 import com.graddu.rilapay.domain.enums.RefundStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,7 +14,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface RefundOrderRepository extends JpaRepository<RefundOrder, Long> {
+public interface RefundOrderRepository extends JpaRepository<RefundOrder, Long>,
+        JpaSpecificationExecutor<RefundOrder> {
 
     Optional<RefundOrder> findByOutRefundNo(String outRefundNo);
 

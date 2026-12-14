@@ -362,6 +362,19 @@ public class ReconService {
         return diff;
     }
 
+    /** 控制台：对账任务列表（按日期筛选；不传则返回最近 100 条）。 */
+    public List<Dtos.ReconTaskData> list(LocalDate billDate) {
+        List<ReconTask> tasks = billDate == null
+                ? taskRepository.findTop100ByOrderByCreatedAtDesc()
+                : taskRepository.findByBillDateOrderByCreatedAtDesc(billDate);
+        return tasks.stream().map(t -> toView(t, false)).toList();
+    }
+
+    /** 控制台：某个对账任务的全部差异明细（不按账单日期全量扫）。 */
+    public List<Dtos.DiffData> diffsByTask(String taskId) {
+        return diffRepository.findByTaskId(taskId).stream().map(this::toView).toList();
+    }
+
     public Dtos.ReconTaskData get(String taskId) {
         ReconTask task = taskRepository.findByTaskId(taskId)
                 .orElseThrow(() -> new ApiException(ApiCode.ORDER_NOT_FOUND, "对账任务不存在: " + taskId));

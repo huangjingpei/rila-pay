@@ -162,3 +162,10 @@ bash /opt/rilapay/scripts/deploy/tencent/preflight.sh
 | 渠道全 MOCK | 缺商户参数 | `preflight.sh` 的 FAIL 列表 |
 | 回调不进 | Nginx 没转发或证书链不全 | `curl -X POST https://rilapay.graddu.com/v1/notify/wechat -H 'Content-Type: application/json' -d '{}'` 应返回 4xx 而非超时 |
 | 回调全 `NOTIFY_IP_REJECTED` | 白名单配了但 XFF 没透传 | 检查 Nginx `X-Forwarded-For` 行 |
+
+## 7. Vue3 运营控制台
+
+- 地址：`https://rilapay.graddu.com/console/`（由 Spring Boot 直接托管，随 JAR 发布）
+- 令牌：`/opt/rilapay/config/rilapay.env` 的 `CONSOLE_ADMIN_TOKEN`（请求头 `X-Console-Token`，未配置则接口 503）
+- 前端源码：`console/`；修改后先 `cd console && npm run build`（产物写入 `backend/src/main/resources/static/console/`）再执行本目录 `deploy.sh --sync-config --full`
+- 功能与接口清单见 `docs/14-vue-console.md`

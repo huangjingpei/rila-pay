@@ -46,6 +46,10 @@ rilapay:
   # 给手机/扫码设备访问的地址（局域网真机测试时必填，如 http://192.168.1.10:8080）
   public-base-url: ${RILAPAY_PUBLIC_BASE_URL:}
 
+  console:
+    # Vue3 管理控制台访问令牌（请求头 X-Console-Token）；留空 = 控制台接口禁用
+    admin-token: ${CONSOLE_ADMIN_TOKEN:}
+
   security:
     # 是否校验调用方 RSA 签名（X-Signature）；关闭时仍校验时间戳与 nonce 防重放
     api-signature-enabled: ${RILAPAY_API_SIGNATURE_ENABLED:false}

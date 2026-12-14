@@ -16,4 +16,6 @@ public interface ReconTaskRepository extends JpaRepository<ReconTask, Long> {
     Optional<ReconTask> findByBillDateAndChannelAndBillType(LocalDate billDate, Channel channel, BillType billType);
 
     List<ReconTask> findByBillDateOrderByCreatedAtDesc(LocalDate billDate);
+
+    List<ReconTask> findTop100ByOrderByCreatedAtDesc();
 }

@@ -15,6 +15,8 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
 
     List<OutboxEvent> findTop50ByOrderByOccurredAtDesc();
 
+    List<OutboxEvent> findByOutTradeNoOrderByOccurredAtDesc(String outTradeNo);
+
     @Query("select coalesce(max(e.sequence), 0) from OutboxEvent e where e.outTradeNo = :outTradeNo")
     long maxSequence(@Param("outTradeNo") String outTradeNo);
 }
