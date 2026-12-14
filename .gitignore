@@ -60,3 +60,12 @@ application-prod.yaml
 .env
 .env.*
 !.env.example
+
+# 真实渠道配置与证书：绝不入库
+backend/config/rilapay.env
+backend/config/*.env
+!backend/config/rilapay.env.example
+backend/config/certs/
+
+# 部署脚本的本机私有配置（SSH 密钥路径 / 目标主机），模板入库、实文件不入库
+backend/deploy/tencent/env.deploy.sh
