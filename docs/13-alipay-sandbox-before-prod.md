@@ -237,3 +237,33 @@ cd /e/rilapay && bash backend/scripts/verify-paid-chain.sh        # 默认 18099
 
 > 装好沙箱版并付款后，同一条回调链路（`docs/13` 第七节验证过的）会在生产实例走到 `PAID`，
 > 随后在控制台订单抽屉发起全额/部分退款即可跑通完整闭环。
+
+## 九、50002「依赖不可用」= 网关 504 触发误熔断（2026-12-15 修复，提交 `fe81310`）
+
+连续下单时支付结果偶尔返回 `code=50002 / 依赖不可用`，日志铁证：
+```
+03:50:08 ChannelCircuitBreaker: 渠道 ALIPAY 连续失败达到阈值，熔断 30 秒
+03:50:12 下单失败 code=CIRCUIT_OPEN msg=渠道 ALIPAY 处于熔断期，请稍后重试
+```
+**因果链**（与「支付中迟迟不变」同源，都是沙箱网关不稳）：
+1. `openapi-sandbox.dl.alipaydev.com` 偶发 `504 Gateway Time-out` / 返回 HTML 错误页；
+2. 旧 `AlipayAdapter.mapException` 把它归为 `CHANNEL_FAILED`，且签名判断用
+   `message.contains("sign")` 过宽（HTML 里的 design/signal 也会命中，误报签名错误）；
+3. `GuardedChannelAdapter` 把这些失败计入熔断，连续 5 次即踢开熔断 30 秒；
+4. 熔断期内所有下单/查单不打到渠道，直接返回 50002。
+
+**修复（四项，43 项测试全绿已上线 v20261215035618）**：
+- `ChannelError` 新增 `circuitRelevant` 标记；`transientOf()` 用于网关瞬时错误；
+- `AlipayAdapter.classifyException` 把 504/5xx/HTML 错误页归为 `GATEWAY_TRANSIENT`
+  （`CHANNEL_TIMEOUT` 可重试但 `circuitRelevant=false`），签名匹配改精确关键词；
+- `GuardedChannelAdapter` 仅对 `circuitRelevant=true` 的错误计入熔断；
+- 熔断阈值 5→10（`RILAPAY_CIRCUIT_FAILURE_THRESHOLD` 可覆盖）、补偿扫描间隔 60s→15s
+  （`RILAPAY_COMPENSATION_INTERVAL_MS` 可覆盖），缩短「支付宝已成交、系统仍支付中」窗口。
+
+**结论**：50002 是保护机制被沙箱抖动误触发，不是签名配置错，也不是真的支付失败。
+修复后网关抖动不再踢熔断；若仍频繁 50002，说明渠道确有持续故障，应看日志里的
+真实 `channelCode` 而非熔断表象。
+
+> 补充实测：本次下载的支付宝客户端沙箱版包名是 `com.eg.android.AlipayGphoneRC`
+> （与正式版 `com.eg.android.AlipayGphone` 不同），**可与正式版共存**；第八节「同包名不能共存」
+> 是开放平台通用说明，以实际 APK 为准——装之前先用 `aapt dump badging` 看包名。
