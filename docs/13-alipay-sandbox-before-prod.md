@@ -56,9 +56,15 @@ alipay_trade_query_response: {"code":"40002","sub_code":"isv.invalid-app-id"}   
 同页面 → **沙箱账号**：有买家账号（形如 `xxx@sandbox.com`）、登录密码、支付密码。
 余额不足时点「充值」。
 
-手机上要**用这个买家账号登录支付宝**才能付沙箱单：
-支付宝 App → 我的 → 设置 → 退出登录 → 用 `xxx@sandbox.com` + 沙箱登录密码登录 → 支付时用沙箱支付密码。
-个别版本会要求装「沙箱版支付宝」，按页面提示来。
+手机上要**用这个买家账号登录「支付宝客户端沙箱版」**才能付沙箱单（官方明确：沙箱账号只能登录沙箱版客户端，
+用正式版支付宝会提示「账户不存在」）：
+
+1. 开放平台控制台 → 开发工具推荐 → **沙箱 → 沙箱工具 → 支付宝客户端沙箱版**，用手机扫码下载安装
+   （与正式版同包名 `com.eg.android.AlipayGphone`，若签名冲突需先卸载正式版支付宝）。
+2. 打开沙箱版（图标带「沙箱版」字样）→ 账号密码登录：`xxx@sandbox.com` + 沙箱登录密码 → 支付密码同页面。
+3. 客户端已配套：`AppConfig.ALIPAY_SANDBOX = true` 时 `MainActivity.onCreate` 会调用
+   `EnvUtils.setEnv(EnvUtils.EnvEnum.SANDBOX)`——官方要求 APP 支付沙箱测试必须在客户端切 SDK 环境，
+   否则 PayTask 按正式环境校验，沙箱单直接失败。切生产时把它改成 `false`，与后端 `ALIPAY_SANDBOX` 同步。
 
 **用你自己的真实支付宝账号去付沙箱单，一定失败**——这是沙箱验证最常见的"卡住"原因。
 
@@ -98,6 +104,16 @@ REFUND_FEN=1 bash refund-test-order.sh <outTradeNo>   # 部分退 1 分
 
 验收：`POST /v1/refunds` 返回 `code=0`；订单 `refundedAmount=10`、`status=REFUNDED`；
 沙箱交易查询里能看到退款记录。
+
+### 6. 查看资金明细（本地库只读汇总，不停服）
+
+```bash
+cd backend/scripts
+bash sandbox-funds.sh          # 汇总 + 最近 20 笔订单 + 最近 20 笔退款
+```
+
+输出字段：订单状态、实收 `PAID_AMOUNT`、已退 `REFUNDED_AMOUNT`、净入账、渠道交易号；
+所有金额单位为**分**（10 = 0.10 元）。
 
 ## 四、沙箱通过后切生产（清单，顺序不能乱）
 
