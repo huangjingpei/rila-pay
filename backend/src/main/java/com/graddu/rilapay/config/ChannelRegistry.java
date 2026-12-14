@@ -60,6 +60,16 @@ public class ChannelRegistry {
         }
 
         if (realReady && !forceMock) {
+            if (channel == Channel.WECHAT) {
+                boolean publicKeyMode = notBlank(properties.getWechat().getPlatformPublicKeyPath())
+                        && notBlank(properties.getWechat().getPlatformPublicKeyId());
+                if (!publicKeyMode) {
+                    log.warn("微信支付正在使用「平台证书自动下载」模式。2024-10 之后新开通的商户号不再下发平台证书，"
+                            + "该模式会在初始化阶段下载证书失败并回落 MOCK。新商户请改用微信支付公钥模式："
+                            + "设置 WECHAT_PLATFORM_PUBLIC_KEY_PATH + WECHAT_PLATFORM_PUBLIC_KEY_ID，"
+                            + "并去掉 WECHAT_PLATFORM_CERTIFICATE_PATH。");
+                }
+            }
             try {
                 PaymentChannelAdapter real = channel == Channel.WECHAT
                         ? new WechatPayAdapter(properties) : new AlipayAdapter(properties);

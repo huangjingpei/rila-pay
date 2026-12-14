@@ -242,11 +242,18 @@ public class WechatPayAdapter implements PaymentChannelAdapter {
         com.wechat.pay.java.service.payments.h5.model.SceneInfo sceneInfo =
                 new com.wechat.pay.java.service.payments.h5.model.SceneInfo();
         sceneInfo.setPayerClientIp(command.clientIp());
+        String appUrl = notBlank(command.returnUrl()) ? command.returnUrl() : cfg.getH5Domain();
+        if (!notBlank(appUrl) || !(appUrl.startsWith("https://") || appUrl.startsWith("http://"))) {
+            // 微信 H5 下单硬性要求 scene_info.h5_info.app_url 是已配置的站点域名，
+            // 缺失时微信只回 PARAM_ERROR 的模糊报文，这里提前给可定位的错误。
+            throw new ChannelException(ChannelError.of(ApiCode.PARAM_INVALID, "H5_APP_URL_MISSING",
+                    "H5 支付必须提供 app_url：请设置 WECHAT_H5_DOMAIN（与商户平台 H5 支付授权域名一致）或传 returnUrl"));
+        }
         com.wechat.pay.java.service.payments.h5.model.H5Info h5Info =
                 new com.wechat.pay.java.service.payments.h5.model.H5Info();
         h5Info.setType("Wap");
         h5Info.setAppName(notBlank(command.subject()) ? command.subject() : "Rilapay");
-        h5Info.setAppUrl(notBlank(command.returnUrl()) ? command.returnUrl() : cfg.getH5Domain());
+        h5Info.setAppUrl(appUrl);
         sceneInfo.setH5Info(h5Info);
         request.setSceneInfo(sceneInfo);
 
@@ -403,6 +410,32 @@ public class WechatPayAdapter implements PaymentChannelAdapter {
                         refundJson, currencyOf(refundJson));
             }
             Transaction transaction = notificationParser.parse(requestParam, Transaction.class);
+            if (!"TRANSACTION.SUCCESS".equals(eventType)) {
+                // 非支付成功事件（如 TRANSACTION.CLOSED / TRANSACTION.ABNORMAL）绝不能进支付成功分支，
+                // 否则结果就是「钱没到，单变 PAID」。eventType 传 null 让上层按「忽略」处理。
+                String transactionJson = Json.toJson(transaction);
+                return new NotifyResult(Json.parseObject(body).get("id").getAsString(), eventType, null,
+                        transaction.getOutTradeNo(), null, transaction.getTransactionId(), null,
+                        transaction.getAmount() == null || transaction.getAmount().getTotal() == null
+                                ? 0L : transaction.getAmount().getTotal(), 0L, Instant.now(),
+                        transaction.getBankType(), null,
+                        transaction.getTradeState() == null ? null : transaction.getTradeState().name(),
+                        transactionJson, currencyOf(transactionJson));
+            }
+            if (transaction.getTradeState() != Transaction.TradeStateEnum.SUCCESS) {
+                String transactionJson = Json.toJson(transaction);
+                return new NotifyResult(Json.parseObject(body).get("id").getAsString(), eventType, null,
+                        transaction.getOutTradeNo(), null, transaction.getTransactionId(), null,
+                        transaction.getAmount() == null || transaction.getAmount().getTotal() == null
+                                ? 0L : transaction.getAmount().getTotal(), 0L, Instant.now(),
+                        transaction.getBankType(), null,
+                        transaction.getTradeState() == null ? null : transaction.getTradeState().name(),
+                        transactionJson, currencyOf(transactionJson));
+            }
+            if (notBlank(transaction.getMchid()) && !cfg.getMchId().equals(transaction.getMchid())) {
+                throw new ChannelException(ChannelError.of(ApiCode.CHANNEL_SIGN_ERROR, "MCHID_MISMATCH",
+                        "回调 mchid 与配置不一致"));
+            }
             long total = transaction.getAmount() == null || transaction.getAmount().getTotal() == null
                     ? 0L : transaction.getAmount().getTotal();
             String openId = transaction.getPayer() == null ? null : transaction.getPayer().getOpenid();

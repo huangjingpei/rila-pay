@@ -13,6 +13,8 @@ public final class Times {
     public static final DateTimeFormatter ISO_OFFSET = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
     public static final DateTimeFormatter COMPACT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     public static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
+    /** 支付宝开放平台的 time_expire 只接受 "yyyy-MM-dd HH:mm:ss"（GMT+8），不接受 RFC3339 的 T/时区偏移。 */
+    public static final DateTimeFormatter ALIPAY_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private Times() {
     }
@@ -20,6 +22,11 @@ public final class Times {
     /** 服务端统一存 UTC，对外回显 +08:00（02 §1.1）。 */
     public static String iso(Instant instant) {
         return instant == null ? null : ISO_OFFSET.format(instant.atZone(ZONE));
+    }
+
+    /** 支付宝开放平台专用时间格式：yyyy-MM-dd HH:mm:ss（GMT+8，不接受 T 与时区偏移）。 */
+    public static String alipayDateTime(Instant instant) {
+        return instant == null ? null : ALIPAY_DATE_TIME.format(instant.atZone(ZONE));
     }
 
     public static Instant parseIso(String text) {

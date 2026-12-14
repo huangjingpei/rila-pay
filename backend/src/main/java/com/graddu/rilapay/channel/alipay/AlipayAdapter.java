@@ -81,15 +81,34 @@ import java.util.zip.ZipInputStream;
 @Slf4j
 public class AlipayAdapter implements PaymentChannelAdapter {
 
+    private static final String PROD_GATEWAY = "https://openapi.alipay.com/gateway.do";
+    private static final String SANDBOX_GATEWAY = "https://openapi-sandbox.dl.alipaydev.com/gateway.do";
+
     private final RilapayProperties.Alipay cfg;
     private final AlipayClient client;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     public AlipayAdapter(RilapayProperties properties) {
         this.cfg = properties.getAlipay();
-        this.client = new DefaultAlipayClient(cfg.getGatewayUrl(), cfg.getAppId(),
+        this.client = new DefaultAlipayClient(gatewayUrl(), cfg.getAppId(),
                 Crypto.readKeyText(choose(cfg.getAppPrivateKey(), cfg.getAppPrivateKeyPath())),
-                "json", "utf-8", Crypto.readKeyText(parsePublicKey()), "RSA2");
+                "json", "utf-8", publicKeyText(), "RSA2");
+    }
+
+    /**
+     * 沙箱开关必须真正生效：ALIPAY_SANDBOX=true 时强制走沙箱网关，
+     * 否则「改了开关但网关没变」会拿沙箱的 appid/密钥去请求生产环境，返回 isv.invalid-app-id。
+     */
+    private String gatewayUrl() {
+        if (cfg.isSandbox()) {
+            return SANDBOX_GATEWAY;
+        }
+        return notBlank(cfg.getGatewayUrl()) ? cfg.getGatewayUrl() : PROD_GATEWAY;
+    }
+
+    /** 支付宝公钥：既支持「纯 Base64 单行」，也支持「PEM 文件路径」，统一归一化为纯 Base64。 */
+    private String publicKeyText() {
+        return Crypto.readKeyText(parsePublicKey());
     }
 
     private String parsePublicKey() {
@@ -152,7 +171,7 @@ public class AlipayAdapter implements PaymentChannelAdapter {
         model.setSubject(subject(command));
         model.setBody(command.description());
         model.setProductCode("QUICK_MSECURITY_PAY");
-        model.setTimeExpire(Times.iso(command.expireAt()));
+        model.setTimeExpire(Times.alipayDateTime(command.expireAt()));
         model.setPassbackParams(command.attach());
         request.setBizModel(model);
         String orderStr = client.sdkExecute(request).getBody();
@@ -174,7 +193,7 @@ public class AlipayAdapter implements PaymentChannelAdapter {
         model.setSubject(subject(command));
         model.setBody(command.description());
         model.setProductCode("QUICK_WAP_WAY");
-        model.setTimeExpire(Times.iso(command.expireAt()));
+        model.setTimeExpire(Times.alipayDateTime(command.expireAt()));
         model.setPassbackParams(command.attach());
         request.setBizModel(model);
         String formHtml = client.pageExecute(request).getBody();
@@ -191,7 +210,7 @@ public class AlipayAdapter implements PaymentChannelAdapter {
         model.setTotalAmount(yuan(command.amount()));
         model.setSubject(subject(command));
         model.setBody(command.description());
-        model.setTimeExpire(Times.iso(command.expireAt()));
+        model.setTimeExpire(Times.alipayDateTime(command.expireAt()));
         request.setBizModel(model);
         AlipayTradePrecreateResponse response = client.execute(request);
         ensureSuccess(response.getCode(), response.getSubCode(), response.getSubMsg(), response.getMsg());
@@ -300,7 +319,7 @@ public class AlipayAdapter implements PaymentChannelAdapter {
             params.put(key, value);
         }
         try {
-            boolean verified = AlipaySignature.rsaCheckV1(params, parsePublicKey(), "utf-8", "RSA2");
+            boolean verified = AlipaySignature.rsaCheckV1(params, publicKeyText(), "utf-8", "RSA2");
             if (!verified) {
                 throw new ChannelException(ChannelError.of(ApiCode.CHANNEL_SIGN_ERROR, "SIGN_ERROR", "支付宝回调验签失败"));
             }
