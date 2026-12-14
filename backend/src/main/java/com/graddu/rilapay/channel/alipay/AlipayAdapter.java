@@ -60,6 +60,7 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -175,7 +176,7 @@ public class AlipayAdapter implements PaymentChannelAdapter {
         model.setBody(command.description());
         model.setProductCode("QUICK_MSECURITY_PAY");
         model.setTimeExpire(Times.alipayDateTime(command.expireAt()));
-        model.setPassbackParams(command.attach());
+        model.setPassbackParams(encodePassback(command.attach()));
         request.setBizModel(model);
         String orderStr = client.sdkExecute(request).getBody();
         Map<String, Object> params = new LinkedHashMap<>();
@@ -197,7 +198,7 @@ public class AlipayAdapter implements PaymentChannelAdapter {
         model.setBody(command.description());
         model.setProductCode("QUICK_WAP_WAY");
         model.setTimeExpire(Times.alipayDateTime(command.expireAt()));
-        model.setPassbackParams(command.attach());
+        model.setPassbackParams(encodePassback(command.attach()));
         request.setBizModel(model);
         String formHtml = client.pageExecute(request).getBody();
         Map<String, Object> params = new LinkedHashMap<>();
@@ -339,11 +340,13 @@ public class AlipayAdapter implements PaymentChannelAdapter {
                 + params.getOrDefault("notify_time", "") + "|" + params.getOrDefault("out_biz_no", "");
         String eventId = "ALI-" + Crypto.sha256Hex(dedupeSource).substring(0, 24);
         if (refund) {
-            EventType type = "TRADE_SUCCESS".equals(tradeStatus) || "TRADE_FINISHED".equals(tradeStatus)
-                    ? EventType.REFUND_SUCCEEDED : EventType.REFUND_FAILED;
+            // 支付宝退款成功通知：部分退款 trade_status=TRADE_SUCCESS，全额退款 trade_status=TRADE_CLOSED。
+            // 原实现只把 SUCCESS/FINISHED 当退款成功，全额退款（CLOSED）会被误判成 REFUND_FAILED。
+            long refundFee = cents(params.get("refund_fee"));
+            EventType type = refundFee > 0 ? EventType.REFUND_SUCCEEDED : EventType.REFUND_FAILED;
             return new NotifyResult(eventId, tradeStatus, type, params.get("out_trade_no"),
                     params.get("out_biz_no"), params.get("trade_no"), null, total,
-                    cents(params.get("refund_fee")), Instant.now(), null, null, tradeStatus, Json.toJson(params));
+                    refundFee, Instant.now(), null, null, tradeStatus, Json.toJson(params));
         }
         if (!"TRADE_SUCCESS".equals(tradeStatus) && !"TRADE_FINISHED".equals(tradeStatus)) {
             return new NotifyResult(eventId, tradeStatus, null, params.get("out_trade_no"), null,
@@ -443,7 +446,18 @@ public class AlipayAdapter implements PaymentChannelAdapter {
 
     private String subject(PrepayCommand command) {
         String text = notBlank(command.subject()) ? command.subject() : command.outTradeNo();
+        // 支付宝文档：subject 不可使用特殊字符（/ = & 等），否则下单报参数非法。
+        // 用户输入（Android 有标题输入框）可能带这些字符，这里统一替换为空格并压缩。
+        text = text.replaceAll("[&=/?<>\"'\\\\|%#+\\r\\n\\t]", " ").replaceAll("\\s{2,}", " ").trim();
+        if (text.isEmpty()) {
+            text = command.outTradeNo();
+        }
         return text.length() > 127 ? text.substring(0, 127) : text;
+    }
+
+    /** 支付宝 passback_params 要求：必须先 UrlEncode 才能发送，否则回传值会被截断或解析错。 */
+    private String encodePassback(String raw) {
+        return notBlank(raw) ? URLEncoder.encode(raw, StandardCharsets.UTF_8) : null;
     }
 
     private String yuan(long cents) {
