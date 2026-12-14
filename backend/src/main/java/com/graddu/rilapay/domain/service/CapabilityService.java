@@ -43,6 +43,9 @@ public class CapabilityService {
         String reasonMessage = cap.reasonMessage();
         if (cap.mode() == com.graddu.rilapay.domain.enums.ChannelMode.MOCK) {
             reasonMessage = reasonMessage == null ? "MOCK 渠道（不产生真实资金）" : reasonMessage;
+        } else if (cap.mode() == com.graddu.rilapay.domain.enums.ChannelMode.SANDBOX) {
+            reasonMessage = reasonMessage == null
+                    ? "官方沙箱渠道（资金虚拟，不进入对公账户）" : reasonMessage;
         }
         return new Dtos.ChannelCapData(cap.channel(), cap.available(), cap.mode().name(),
                 reasonCode, reasonMessage, scenes);

@@ -21,9 +21,18 @@ NONCE="cli$(date +%s%N)$RANDOM"
 
 echo "== 1. 确认渠道模式 =="
 CAPS="$(curl -sS --max-time 15 -H "X-Timestamp: ${TS}" -H "X-Nonce: caps-${NONCE}" "${BASE_URL}/capabilities")"
-printf '%s' "${CAPS}" | grep -q '"mode":"REAL"' \
-  || { echo "!! 渠道仍非 REAL，先补商户参数并 --sync-config --full"; printf '%s\n' "${CAPS}" | head -c 400; exit 1; }
-echo "渠道模式 REAL ✅"
+if printf '%s' "${CAPS}" | grep -q '"mode":"REAL"'; then
+  echo "渠道模式 REAL（会产生真实资金）✅"
+elif printf '%s' "${CAPS}" | grep -q '"mode":"SANDBOX"'; then
+  echo "渠道模式 SANDBOX（支付宝官方沙箱：接口真实，资金虚拟，不进对公账户）"
+  echo "  沙箱验证支付+退款通过后，改 ALIPAY_SANDBOX=false 并用生产 APPID/公钥才能收真钱"
+elif printf '%s' "${CAPS}" | grep -q '"mode":"MOCK"'; then
+  echo "!! 渠道为 MOCK：orderStr 是占位值，拉起支付宝只会提示「系统繁忙」"
+  printf '%s\n' "${CAPS}" | head -c 400
+  exit 1
+else
+  echo "!! 取不到渠道模式"; printf '%s\n' "${CAPS}" | head -c 400; exit 1
+fi
 
 echo
 echo "== 2. 创建订单 ${NO}：${CHANNEL}/${SCENE} ${AMOUNT_FEN} 分 =="

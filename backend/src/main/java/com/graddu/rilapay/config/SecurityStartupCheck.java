@@ -50,11 +50,18 @@ public class SecurityStartupCheck {
                     "调用方请求签名（X-Signature）未开启，仅有时间戳 + nonce 防重放", null);
         }
         boolean anyReal = channelRegistry.all().stream()
-                .anyMatch(runtime -> runtime.mode() == com.graddu.rilapay.domain.enums.ChannelMode.REAL);
+                .anyMatch(runtime -> runtime.mode().producesRealMoney());
         if (!anyReal) {
-            log.warn("当前没有真实渠道可用（全部为 MOCK），不会产生真实资金。渠道状态：{}",
+            log.warn("当前没有产生真实资金的渠道（全部为 MOCK/SANDBOX），不会进对公账户。渠道状态：{}",
                     channelRegistry.modeSummary());
         }
+        channelRegistry.all().stream()
+                .filter(runtime -> runtime.mode() == com.graddu.rilapay.domain.enums.ChannelMode.SANDBOX)
+                .findFirst()
+                .ifPresent(runtime -> alertService.alertOnce("CHANNEL_SANDBOX", "CHANNEL_SANDBOX",
+                        AlertService.WARN,
+                        "渠道 " + runtime.channel() + " 处于官方沙箱模式：接口与回调真实，但资金虚拟，"
+                                + "收款不会进入对公账户。测完后把 ALIPAY_SANDBOX 改回 false 再切生产。", null));
         log.info("启动安全自检完成：渠道={} 回调IP白名单={} 请求验签={}", channelRegistry.modeSummary(),
                 whitelist.isEmpty() ? "未配置(已告警)" : whitelist,
                 properties.getSecurity().isApiSignatureEnabled() ? "开" : "关(已告警)");

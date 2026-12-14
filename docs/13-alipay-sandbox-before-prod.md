@@ -1,0 +1,126 @@
+# 13 · 支付宝沙箱先行：支付 + 退款闭环，验证通过后再切生产
+
+支付宝风控要求：**先用沙箱把支付和退款都跑通，才允许在生产环境收款**。
+沙箱不需要审核、不需要营业执照、当天就能做。
+
+沙箱与生产的差别只有三样：网关地址、APPID、支付宝公钥。接口路径、签名算法、回调机制完全相同，
+所以沙箱里验证过的调用链，切生产时只需换配置，代码零改动。
+
+---
+
+## 一、代码侧已支持（不用你改）
+
+| 项 | 实现 |
+| --- | --- |
+| 沙箱网关 | `AlipayAdapter#gatewayUrl`：`ALIPAY_SANDBOX=true` 时强制 `https://openapi-sandbox.dl.alipaydev.com/gateway.do` |
+| 模式区分 | 新增 `ChannelMode.SANDBOX`。沙箱**不会**被报成 `REAL`，`capabilities` 返回 `"mode":"SANDBOX"` |
+| 启动告警 | 沙箱模式会打 `CHANNEL_SANDBOX` 告警：*接口与回调真实，资金虚拟，不会进入对公账户* |
+| 部署脚本 | `deploy.sh` / `preflight.sh` 识别 SANDBOX 并提示，不再只认 MOCK |
+| 联调脚本 | `create-test-order.sh`（建单）、`refund-test-order.sh`（退款） |
+
+> 为什么一定要区分 SANDBOX 和 REAL：沙箱里付 0.1 元，支付宝会显示"支付成功"，
+> 但钱是虚拟的、不进对公账户。如果程序报 `REAL`，你会以为第一笔真实收款已经通了。
+
+本地实测（假 APPID，验证请求确实出网到沙箱）：
+
+```
+渠道 ALIPAY 使用真实适配器（官方 SDK 直连），模式=SANDBOX（官方沙箱（接口真实，资金虚拟，不进对公账户））
+告警[WARN] type=CHANNEL_SANDBOX ... 测完后把 ALIPAY_SANDBOX 改回 false 再切生产
+下单成功 outTradeNo=RTEST... channel=ALIPAY scene=APP mode=SANDBOX nextAction=SDK
+alipay_trade_query_response: {"code":"40002","sub_code":"isv.invalid-app-id"}   ← 沙箱网关真实应答
+```
+
+## 二、你要做的：拿沙箱三件套
+
+开放平台控制台 → 左侧最下方 **沙箱**（网址 `open.alipay.com/develop/sandbox/app`）。
+
+### 1. 沙箱 APPID
+
+沙箱应用页顶部就有，形如 `90210001xxxxxxxx`。
+**它不是生产 APPID**，两者不能混用：拿沙箱 APPID 打生产网关必报 `isv.invalid-app-id`（已实测）。
+
+### 2. 上传应用公钥 → 换回「沙箱支付宝公钥」
+
+同一个页面 → **接口加签方式 → 公钥 → 设置/查看**：
+
+- 上传的**应用公钥**：还是我们生成的那一把
+  `backend/config/certs/alipay_app_public_key.pem`（沙箱与生产共用同一对密钥完全没问题）
+- 保存后页面显示的**支付宝公钥**：这是沙箱的，复制下来交给我存成
+  `backend/config/certs/alipay_public_key.sandbox.pem`
+
+生产环境的支付宝公钥是**另一个值**，切生产时再换。这也是最容易被忽略的一步：
+拿沙箱公钥去验生产回调 → 全部验签失败；拿生产公钥验沙箱回调 → 同样失败，而报错只有 `SIGN_ERROR`。
+
+### 3. 沙箱买家账号
+
+同页面 → **沙箱账号**：有买家账号（形如 `xxx@sandbox.com`）、登录密码、支付密码。
+余额不足时点「充值」。
+
+手机上要**用这个买家账号登录支付宝**才能付沙箱单：
+支付宝 App → 我的 → 设置 → 退出登录 → 用 `xxx@sandbox.com` + 沙箱登录密码登录 → 支付时用沙箱支付密码。
+个别版本会要求装「沙箱版支付宝」，按页面提示来。
+
+**用你自己的真实支付宝账号去付沙箱单，一定失败**——这是沙箱验证最常见的"卡住"原因。
+
+## 三、拿到三件套后我执行的命令
+
+```bash
+# 1. 沙箱配置（APPID + 沙箱公钥 + 开关）
+#    backend/config/rilapay.env:
+#      ALIPAY_APP_ID=90210001xxxxxxxx
+#      ALIPAY_SANDBOX=true
+#    backend/config/certs/alipay_public_key.sandbox.pem  ← 沙箱支付宝公钥
+#    并把 ALIPAY_PUBLIC_KEY_PATH 指向这个沙箱文件
+
+cd backend/deploy/tencent && bash deploy.sh --sync-config --full
+bash deploy.sh --status        # ALIPAY 必须 mode=SANDBOX
+```
+
+`--status` 显示 `SANDBOX` 才继续；显示 `MOCK` 说明 APPID 或密钥没配对，先看 `reasonMessage`。
+
+### 4. 沙箱支付
+
+```bash
+cd backend/scripts
+bash create-test-order.sh      # 沙箱 0.1 元（10 分）
+```
+
+手机装 `app-debug.apk` → 金额框 `0.1` → 点「支付宝支付」→ 用**沙箱买家账号**付款。
+
+验收：订单 `status=PAID`、`channelTradeNo` 非空；沙箱页「交易查询」能查到同一笔 0.10 元。
+
+### 5. 沙箱退款（支付宝要求一起验证）
+
+```bash
+bash refund-test-order.sh <outTradeNo>       # 全额退
+REFUND_FEN=1 bash refund-test-order.sh <outTradeNo>   # 部分退 1 分
+```
+
+验收：`POST /v1/refunds` 返回 `code=0`；订单 `refundedAmount=10`、`status=REFUNDED`；
+沙箱交易查询里能看到退款记录。
+
+## 四、沙箱通过后切生产（清单，顺序不能乱）
+
+| 步骤 | 操作 | 校验 |
+| --- | --- | --- |
+| 1 | `ALIPAY_APP_ID` 换成生产 APPID | 与开放平台应用详情页一致 |
+| 2 | `ALIPAY_PUBLIC_KEY_PATH` 换成**生产**支付宝公钥 | 不是沙箱那把 |
+| 3 | `ALIPAY_SANDBOX=false` | 网关变回 `openapi.alipay.com` |
+| 4 | `bash deploy.sh --sync-config --full` | 发布成功 |
+| 5 | `bash deploy.sh --status` | ALIPAY `mode=REAL` |
+| 6 | `bash create-test-order.sh` | 0.1 元真扣、真进对公账户 |
+| 7 | 商家平台交易记录核对 | 能看到同一笔 0.10 元 |
+
+漏掉第 3 步最危险：APPID 和生产公钥都换了，但沙箱开关没关 —— 请求仍然打沙箱网关，
+生产 APPID 在沙箱不存在，报 `isv.invalid-app-id`；或者更糟，你以为在收真钱，其实一直收的是虚拟的。
+
+## 五、沙箱阶段常见错误
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `isv.invalid-app-id` | 沙箱 APPID 打生产网关，或反过来 | 检查 `ALIPAY_SANDBOX` 与 APPID 是否配套 |
+| 拉不起收银台 / 提示系统繁忙 | 应用签名或包名与沙箱应用不一致 | 沙箱应用里同样要填 `com.rilapay.demo` + `42db592f113e27131d62f5b634174c66` |
+| 付款后订单一直 `PAYING` | 用真实支付宝账号付沙箱单；或回调验签用了生产公钥 | 换沙箱买家账号登录；把 `alipay_public_key` 换成沙箱那把 |
+| 回调 `SIGN_ERROR` | 应用公钥/支付宝公钥搞反 | 上传的是应用公钥，验签用支付宝公钥 |
+| `40004 ACQ.TRADE_NOT_EXIST` | 沙箱订单号不存在或未真正到渠道 | 确认建单返回 `mode=SANDBOX` 且 `orderStr` 非占位 |
+| 沙箱余额不足 | 买家账号没充钱 | 沙箱账号页充值 |

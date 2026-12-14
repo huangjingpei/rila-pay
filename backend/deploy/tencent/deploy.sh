@@ -558,6 +558,11 @@ if printf '%s' "${CAPS_INNER}" | grep -Eq '"mode"[[:space:]]*:[[:space:]]*"MOCK"
   warn "!! 检测到 MOCK 渠道：当前不会产生真实资金 !!"
   warn "!! 看上面 reasonMessage 缺了什么，补完 config/rilapay.env 后 bash deploy.sh --sync-config --full"
 fi
+if printf '%s' "${CAPS_INNER}" | grep -Eq '"mode"[[:space:]]*:[[:space:]]*"SANDBOX"'; then
+  printf '\n'
+  warn "== 当前为支付宝官方沙箱：接口与回调真实，但资金虚拟，不会进入对公账户 =="
+  warn "== 沙箱支付/退款验证完成后，把 ALIPAY_SANDBOX 改为 false 再发布才算真实收款 =="
+fi
 
 log "[5/5] 公网端到端验收 (https://${DOMAIN}) ..."
 PUB_HEALTH="$(http_code "https://${DOMAIN}/healthz")"

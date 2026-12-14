@@ -73,8 +73,12 @@ public class ChannelRegistry {
             try {
                 PaymentChannelAdapter real = channel == Channel.WECHAT
                         ? new WechatPayAdapter(properties) : new AlipayAdapter(properties);
-                log.info("渠道 {} 使用真实适配器（官方 SDK 直连）", channel);
-                return new ChannelRuntime(channel, ChannelMode.REAL, true, List.of(), null, guard(real));
+                ChannelMode actualMode = real.mode();
+                log.info("渠道 {} 使用真实适配器（官方 SDK 直连），模式={}（{}）",
+                        channel, actualMode, actualMode.label());
+                String modeMessage = actualMode == ChannelMode.SANDBOX
+                        ? "官方沙箱环境：接口与回调真实，资金虚拟，不进入对公账户" : null;
+                return new ChannelRuntime(channel, actualMode, true, List.of(), modeMessage, guard(real));
             } catch (Exception e) {
                 log.error("渠道 {} 真实适配器初始化失败，已回落 MOCK：{}", channel, e.getMessage());
                 return new ChannelRuntime(channel, ChannelMode.MOCK, false, missing,

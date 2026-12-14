@@ -67,7 +67,10 @@ api_get() {
 sec "渠道真实度（关键）"
 CAPS=$(api_get "http://127.0.0.1:${PORT}/v1/capabilities" || echo '')
 if echo "$CAPS" | grep -q '"mode":"REAL"\|"mode": "REAL"'; then
-  g "存在 REAL 渠道"
+  g "存在 REAL 渠道（会产生真实资金）"
+elif echo "$CAPS" | grep -q '"mode":"SANDBOX"\|"mode": "SANDBOX"'; then
+  w "存在 SANDBOX 渠道，但没有 REAL：接口真实、资金虚拟，收款不进对公账户"
+  w "沙箱验证完成后把 ALIPAY_SANDBOX 改为 false 并换成生产 APPID/公钥"
 else
   f "没有任何 REAL 渠道（全是 MOCK，不会产生真实资金）"
 fi

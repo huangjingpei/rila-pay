@@ -53,9 +53,14 @@ public class LocalServerAddress {
         }
         sb.append("  对外地址: ").append(publicBase()).append('\n');
         sb.append("=====================================================");
-        if (capabilities.stream().anyMatch(c -> c.mode() == ChannelMode.MOCK)) {
+        if (capabilities.stream().anyMatch(c -> c.mode().isSimulated())) {
             log.warn(sb.toString());
-            log.warn("存在 MOCK 渠道：不会产生真实资金。补齐商户参数后重启即可切换到真实渠道，代码无需改动。");
+            if (capabilities.stream().anyMatch(c -> c.mode() == ChannelMode.SANDBOX)) {
+                log.warn("存在沙箱渠道：接口真实但资金虚拟，不会进入对公账户。测完把 ALIPAY_SANDBOX 改回 false。");
+            }
+            if (capabilities.stream().anyMatch(c -> c.mode() == ChannelMode.MOCK)) {
+                log.warn("存在 MOCK 渠道：不会产生真实资金。补齐商户参数后重启即可切换到真实渠道，代码无需改动。");
+            }
         } else {
             log.info(sb.toString());
         }

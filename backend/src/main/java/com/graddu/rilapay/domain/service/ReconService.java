@@ -98,9 +98,8 @@ public class ReconService {
         if (request.channel() == null) {
             throw new ApiException(ApiCode.PARAM_INVALID, "channel 必填");
         }
-        boolean mockMode = channelRegistry.modeOf(request.channel())
-                == com.graddu.rilapay.domain.enums.ChannelMode.MOCK;
-        // MOCK 渠道没有真实的日终出账时间，允许对当天发起对账，便于联调；真实渠道仍要求 T-1
+        boolean mockMode = channelRegistry.modeOf(request.channel()).isSimulated();
+        // MOCK/沙箱渠道没有真实的日终出账时间，允许对当天发起对账，便于联调；真实渠道仍要求 T-1
         LocalDate latestAllowed = mockMode ? today : yesterday;
         if (billDate.isAfter(latestAllowed)) {
             throw new ApiException(ApiCode.BILL_NOT_READY, "只能对 T-1 及更早的账单发起对账");

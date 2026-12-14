@@ -127,7 +127,8 @@ public class AlipayAdapter implements PaymentChannelAdapter {
 
     @Override
     public ChannelMode mode() {
-        return ChannelMode.REAL;
+        // 沙箱与真实必须可区分：沙箱接口真实、资金虚拟，不能报成 REAL
+        return cfg.isSandbox() ? ChannelMode.SANDBOX : ChannelMode.REAL;
     }
 
     @Override
@@ -141,7 +142,9 @@ public class AlipayAdapter implements PaymentChannelAdapter {
                 true, ApiCode.CHANNEL_NOT_OPENED.code(), "需单独签约并补充 buyer_id"));
         scenes.add(new SceneCapability(Scene.MINI_PROGRAM, false, "支付宝小程序支付", 1L, 100_000_000L, List.of(),
                 true, ApiCode.CHANNEL_NOT_OPENED.code(), "需支付宝小程序 appid 与小程序支付签约"));
-        return new ChannelCapability(Channel.ALIPAY, ChannelMode.REAL, true, null, null, scenes);
+        return new ChannelCapability(Channel.ALIPAY, mode(), true, null,
+                cfg.isSandbox() ? "官方沙箱环境：走支付宝沙箱网关，接口与回调真实，但资金虚拟、不进入对公账户" : null,
+                scenes);
     }
 
     @Override
