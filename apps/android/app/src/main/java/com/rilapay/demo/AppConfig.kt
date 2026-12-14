@@ -11,7 +11,7 @@ package com.rilapay.demo
 object AppConfig {
 
     /** 'stub' | 'prod'，仅用于日志与提示文案 */
-    const val ENV = "stub"
+    const val ENV = "prod"
 
     /** 统一支付服务基地址（含 /v1）。stub 默认指向宿主机，由 BuildConfig 提供 */
     val BASE_URL: String = BuildConfig.PAY_BASE_URL

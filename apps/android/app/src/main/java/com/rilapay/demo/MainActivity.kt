@@ -75,8 +75,12 @@ class MainActivity : AppCompatActivity() {
         btnClose.setOnClickListener { closeOrder() }
 
         appendLog("env=${AppConfig.ENV} baseUrl=${AppConfig.BASE_URL} signMode=${AppConfig.SIGN_MODE}")
-        if (AppConfig.SIGN_MODE == "stub") {
+        if (AppConfig.ENV == "stub") {
             appendLog("STUB 模式：prepayId/orderStr 为占位值，无法拉起真实收银台，属预期（docs/06 B1）")
+        } else if (AppConfig.SIGN_MODE == "stub") {
+            // 线上服务端 RILAPAY_API_SIGNATURE_ENABLED=false 时合法；
+            // 一旦服务端开启验签，客户端必须切 signService，否则全部请求 401（docs/06 B3）
+            appendLog("提示：服务端当前未开启请求验签，X-Signature=STUB 可用；开启验签后需切 signService")
         }
         loadCapabilities()
     }

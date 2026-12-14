@@ -3,12 +3,23 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// 发布签名：口令在 keystore.properties（不入库）。
+// 该文件缺失时回落到 debug 签名，保证 clone 后仍可编译。
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
 android {
     namespace 'com.rilapay.demo'
     compileSdk 34
 
     defaultConfig {
-        // 包名（applicationId）必须与微信开放平台「移动应用」登记一致，否则拉起微信支付返回 -1
+        // 包名（applicationId）必须与以下登记一致，否则拉起支付失败：
+        // - 微信开放平台「移动应用」：包名 + 应用签名
+        // - 支付宝开放平台「APP支付」：应用信息里的 包名 + 应用签名(MD5 小写无冒号)
+        //   当前密钥库 MD5 = 42db592f113e27131d62f5b634174c66
         applicationId "com.rilapay.demo"
         minSdk 23
         targetSdk 34
@@ -16,20 +27,36 @@ android {
         versionName "0.1.0"
 
         // 统一支付服务地址与签名模式集中在此，便于 stub / 生产切换
-        buildConfigField "String", "PAY_BASE_URL", "\"http://10.0.2.2:8787/v1\""
+        buildConfigField "String", "PAY_BASE_URL", "\"https://rilapay.graddu.com/v1\""
         buildConfigField "String", "WECHAT_APP_ID", "\"wxPLACEHOLDER0000001\""
+    }
+
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            rilapayRelease {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
     }
 
     buildTypes {
         debug {
-            // 真机联调可改为电脑局域网 IP，例如 "http://192.168.1.20:8787/v1"
-            buildConfigField "String", "PAY_BASE_URL", "\"http://10.0.2.2:8787/v1\""
+            // 已切到线上真实网关：debug 与 release 同签名，才能与开放平台登记的应用签名一致
+            if (keystorePropsFile.exists()) {
+                signingConfig signingConfigs.rilapayRelease
+            }
+            buildConfigField "String", "PAY_BASE_URL", "\"https://rilapay.graddu.com/v1\""
         }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // 生产：必须替换为 HTTPS 域名，且与 docs/05 的域名白名单一致
-            buildConfigField "String", "PAY_BASE_URL", "\"https://pay.example.com/v1\""
+            if (keystorePropsFile.exists()) {
+                signingConfig signingConfigs.rilapayRelease
+            }
+            buildConfigField "String", "PAY_BASE_URL", "\"https://rilapay.graddu.com/v1\""
         }
     }
 

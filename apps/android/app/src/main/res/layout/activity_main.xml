@@ -59,7 +59,7 @@
                 android:importantForAutofill="no"
                 android:inputType="numberDecimal"
                 android:paddingTop="4dp"
-                android:text="0.01"
+                android:text="0.1"
                 android:textColor="#1F2329"
                 android:textSize="16sp" />
 

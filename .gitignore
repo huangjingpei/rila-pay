@@ -69,3 +69,6 @@ backend/config/certs/
 
 # 部署脚本的本机私有配置（SSH 密钥路径 / 目标主机），模板入库、实文件不入库
 backend/deploy/tencent/env.deploy.sh
+
+# Android 发布签名口令：绝不入库
+apps/android/keystore.properties
