@@ -130,6 +130,16 @@ bash sandbox-funds.sh          # 汇总 + 最近 20 笔订单 + 最近 20 笔退
 漏掉第 3 步最危险：APPID 和生产公钥都换了，但沙箱开关没关 —— 请求仍然打沙箱网关，
 生产 APPID 在沙箱不存在，报 `isv.invalid-app-id`；或者更糟，你以为在收真钱，其实一直收的是虚拟的。
 
+**客户端不再需要重新发版**：Android 的支付宝 SDK 环境（`EnvUtils.setEnv`）已改为从
+`/v1/capabilities` 返回的支付宝渠道 `mode` 动态决定 —— 服务端 `ALIPAY_SANDBOX=false` 后，
+App 下次启动查询能力时会自动切到 `ONLINE` 正式环境，无需改 `AppConfig`、无需重装 APK。
+`AppConfig.ALIPAY_SANDBOX_FALLBACK` 只是 capabilities 查询失败时的兜底（当前为沙箱联调版 true；
+正式发布版应设为 false）。日志里搜索「支付宝 SDK 环境已按服务端 mode」可确认实际生效值。
+
+**多笔部分退款回调**（2026-12-15 修复）：支付宝退款通知中 `send_back_fee` 是本笔退款额，
+`refund_fee` 是累计总退款额。服务端已改为优先取 `send_back_fee`，并对「已 SUCCESS 的重复回调」
+先短路再校验金额，避免第 2 笔起累计金额被误判 `AMOUNT_MISMATCH` 重试到 DEAD。
+
 ## 五、沙箱阶段常见错误
 
 | 现象 | 原因 | 处理 |
