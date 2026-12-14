@@ -124,3 +124,27 @@ REFUND_FEN=1 bash refund-test-order.sh <outTradeNo>   # 部分退 1 分
 | 回调 `SIGN_ERROR` | 应用公钥/支付宝公钥搞反 | 上传的是应用公钥，验签用支付宝公钥 |
 | `40004 ACQ.TRADE_NOT_EXIST` | 沙箱订单号不存在或未真正到渠道 | 确认建单返回 `mode=SANDBOX` 且 `orderStr` 非占位 |
 | 沙箱余额不足 | 买家账号没充钱 | 沙箱账号页充值 |
+
+## 六、2026-12-15 实录：沙箱首次接通踩到的 3 个坑
+
+1. **应用公钥与服务器私钥不是一对** → 探针返回 `isv.invalid-signature`。
+   用指纹比对定位：`openssl pkey -in 私钥 -pubout -outform DER | openssl dgst -sha256`
+   必须等于开放平台「应用公钥」的同一指纹。两把必须同源，否则沙箱、生产都付不了。
+   服务端可用 `backend/scripts/ProbeAlipaySandbox.java` 裸探针直接要真实错误码。
+
+2. **老库里 `channel_mode` 列是 H2 `ENUM('MOCK','REAL')`** → 新建沙箱单报 22030
+   `Value not permitted for column "('MOCK','REAL')": "SANDBOX"`，却被 `PaymentService`
+   的 `catch (DataIntegrityViolationException)` 兜成「订单号冲突且回读失败」。
+   修法（针对已有库，停服务后执行）：
+   ```sql
+   ALTER TABLE PAY_ORDER ALTER COLUMN CHANNEL_MODE SET DATA TYPE ENUM('MOCK','SANDBOX','REAL');
+   ```
+   H2 Shell 可直接用 fat jar 里的驱动：解出 `BOOT-INF/lib/h2-*.jar` 后
+   `java -cp h2-*.jar org.h2.tools.Shell -url "jdbc:h2:file:/opt/rilapay/data/rilapay;MODE=MySQL" -user sa -password "" -sql "..."`。
+   新建库不受影响（Hibernate 按新枚举建列）。
+
+3. **沙箱网关偶发 504 / `aop.ACQ.SYSTEM_ERROR`**：沙箱侧不稳定，重试即可；
+   以 `ACQ.TRADE_NOT_EXIST`（已验签、仅单不存在）为准判断签名链是否打通。
+
+文档回写：`alipay.trade.app.pay` 还需注意两处参数细节（已修）——
+`passback_params` 必须 UrlEncode 后才能发送；`subject` 不可含 `/ = &` 等特殊字符。
