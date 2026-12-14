@@ -38,6 +38,9 @@ hs_err_pid*.log
 .DS_Store
 Thumbs.db
 
+# WorkBuddy 本地会话数据（浏览器 profile、截图、memory），非项目源码
+.workbuddy/
+
 # ---------------------------------------------------------------- 证书 / 密钥 / 真实配置（永不入库）
 *.pem
 *.key
