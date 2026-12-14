@@ -7,6 +7,7 @@ import android.os.Looper
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.alipay.sdk.app.EnvUtils
 import com.alipay.sdk.app.PayTask
@@ -152,6 +153,9 @@ class MainActivity : AppCompatActivity() {
     /** 真正调用 EnvUtils.setEnv 的唯一出口，重复设置同一环境会被记住，避免无谓重置。 */
     private var alipayEnvSandbox: Boolean? = null
 
+    /** 用户已确认装了沙箱版钱包；同一会话内只提示一次。 */
+    private var alipaySandboxConfirmed = false
+
     private fun applyAlipayEnv(sandbox: Boolean) {
         if (alipayEnvSandbox == sandbox) return
         EnvUtils.setEnv(if (sandbox) EnvUtils.EnvEnum.SANDBOX else EnvUtils.EnvEnum.ONLINE)
@@ -272,6 +276,35 @@ class MainActivity : AppCompatActivity() {
             appendLog("未检测到支付宝客户端（com.eg.android.AlipayGphone），无法拉起收银台")
             showStatus("未安装支付宝 APP", "#D83931")
             tvDetail.text = "手机上还没有安装支付宝。\n请先安装支付宝，用沙箱买家账号登录后再重新下单支付。\n当前订单 ${payment.outTradeNo} 仍为 PAYING，可点「重新查询」确认。"
+            return
+        }
+        // 沙箱单必须由「支付宝客户端沙箱版 + 沙箱买家账号」支付。
+        // 用正式版支付宝付沙箱单，官方会报「你的访问已超时，请稍后再试」。
+        // 拉起前强提示一次，避免用户被误导为服务端/网络故障。
+        val sandboxNow = capabilityMap[AppConfig.CHANNEL_ALIPAY]?.mode
+            ?.equals("SANDBOX", ignoreCase = true) ?: AppConfig.ALIPAY_SANDBOX_FALLBACK
+        if (sandboxNow && !alipaySandboxConfirmed) {
+            appendLog("沙箱支付前置提示：必须用沙箱版支付宝钱包 + 沙箱买家账号，正式版会报「访问已超时」")
+            AlertDialog.Builder(this)
+                .setTitle("沙箱支付环境确认")
+                .setMessage(
+                    "当前是【沙箱订单 0.10 元】，必须用「支付宝客户端沙箱版」+ 沙箱买家账号付款。\n\n" +
+                    "如果手机上装的是正式版支付宝，会弹出「你的访问已超时，请稍后再试」——这是环境不匹配，不是网络问题。\n\n" +
+                    "请确认：\n① 已安装沙箱版支付宝（图标带「沙箱版」字样）；\n② 已用沙箱买家账号登录。"
+                )
+                .setPositiveButton("已装沙箱版，继续支付") { _, _ ->
+                    alipaySandboxConfirmed = true
+                    launchAlipay(payment)
+                }
+                .setNeutralButton("我装的是正式版，说明") { _, _ ->
+                    showStatus("需用沙箱版钱包", "#D83931")
+                    tvDetail.text = "正式版支付宝无法支付沙箱订单（会报访问超时）。\n" +
+                        "请到支付宝开放平台 → 沙箱环境 → 沙箱工具 → 支付宝客户端沙箱版，扫码下载安装；\n" +
+                        "卸载正式版（同包名会冲突），用沙箱买家账号登录后重试。\n" +
+                        "当前订单 ${payment.outTradeNo} 仍为 PAYING，可「重新查询」。"
+                }
+                .setNegativeButton("取消", null)
+                .show()
             return
         }
         val activity = this
