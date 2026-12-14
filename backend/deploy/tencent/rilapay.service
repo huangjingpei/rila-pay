@@ -1,0 +1,20 @@
+[Unit]
+Description=Rilapay Unified Payment Gateway (Spring Boot)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/rilapay
+# 商户密钥全部来自该文件，权限必须是 600，严禁入库
+EnvironmentFile=/opt/rilapay/config/rilapay.env
+# SERVER_PORT 若未在 env 中指定则默认 8080；Nginx 反代到该端口
+ExecStart=/usr/bin/java -Xms128m -Xmx512m -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom -jar /opt/rilapay/current/rilapay-backend.jar
+Restart=always
+RestartSec=5
+SuccessExitStatus=143
+StandardOutput=append:/opt/rilapay/logs/server.log
+StandardError=append:/opt/rilapay/logs/server.log
+
+[Install]
+WantedBy=multi-user.target
