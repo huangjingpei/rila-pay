@@ -174,3 +174,37 @@ App 下次启动查询能力时会自动切到 `ONLINE` 正式环境，无需改
 
 文档回写：`alipay.trade.app.pay` 还需注意两处参数细节（已修）——
 `passback_params` 必须 UrlEncode 后才能发送；`subject` 不可含 `/ = &` 等特殊字符。
+
+## 七、「支付成功 → PAID」回调链路回归验证
+
+线上 `paidOrderCount=0`（沙箱单都卡在 `PAYING`），是因为真实 `TRADE_SUCCESS` 通知只能由
+**沙箱版支付宝 + 沙箱买家账号付款**后由支付宝私钥签发。为在不依赖钱包的前提下确认
+服务端链路本身正确，提供了一键回归脚本，用「应用密钥对自签」在本地隔离实例完整走一遍。
+
+```bash
+cd /e/rilapay/backend && mvn -o -q -DskipTests package
+cd /e/rilapay && bash backend/scripts/verify-paid-chain.sh        # 默认 18099 端口
+```
+
+脚本做的事（全程隔离，不碰线上配置/数据）：
+1. 起一个独立 H2 库 + 独立端口的后端实例，**验签公钥临时指向应用公钥**；
+2. 创建一笔支付宝沙箱 APP 订单（10 分）；
+3. 用应用私钥按支付宝 RSA2 规则签一条 `TRADE_SUCCESS` 通知，POST `/v1/notify/alipay`；
+4. 依次断言：验签 PASS → 回调 `PROCESSED` → 订单 `PAID` + `paidAmount=10` + `channelTradeNo` → 产生支付成功事件；
+5. 幂等重投（事件不重复）、金额篡改（400 + `AMOUNT_MISMATCH` 告警）、伪造签名（400 + `SIGN_ERROR`）三项负例。
+
+已实测结果（2026-12-15，6 项全绿）：
+
+| 用例 | 期望 | 实测 |
+| --- | --- | --- |
+| 正常 TRADE_SUCCESS 回调 | 200 success，订单 PAID | ✅ 状态 PAID，实收 10 分，验签 PASS，事件 1 条 |
+| 幂等重投 | 200 success，事件不重复 | ✅ 仍 PAID，事件仍 1 条 |
+| 金额篡改（1.00 元） | 400 fail | ✅ 400，日志 `AMOUNT_MISMATCH` CRITICAL 告警 |
+| 伪造签名 | 400 fail | ✅ 400，日志 `SIGN_ERROR` 验签失败 |
+
+**结论**：回调链路代码（验签 → 幂等 → 金额/币种校验 → CAS 置 PAID → 事件投递 → 异常拒绝）
+已完整验证可用。线上要产生**真实** `PAID`，仍需用沙箱买家账号在沙箱版支付宝完成一笔付款；
+付款后本脚本验证过的同一条链路会在生产实例上自动走到 `PAID`，再进控制台订单抽屉发起退款即可。
+
+> 注意：脚本只适用于本地隔离实例（应用私钥能签出通过验签的通知）。线上验签公钥是真正的
+> 支付宝公钥，应用私钥签的通知必被 `SIGN_ERROR` 拒绝——这正是验签有效性的证明。
