@@ -28,6 +28,14 @@ object AppConfig {
     /** 微信开放平台移动应用 AppID（占位；必须与包名 + 应用签名一并登记后才可拉起） */
     val WECHAT_APP_ID: String = BuildConfig.WECHAT_APP_ID
 
+    /**
+     * 支付宝 SDK 环境开关，必须与后端 ALIPAY_SANDBOX 保持一致：
+     * - true  → EnvUtils.setEnv(SANDBOX)，拉起「支付宝沙箱版」客户端；
+     * - false → 生产环境，拉起正式支付宝。
+     * 官方要求：沙箱联调不在客户端切环境，SDK 会按生产环境去调沙箱数据，直接报错。
+     */
+    const val ALIPAY_SANDBOX = true
+
     const val CHANNEL_WECHAT = "WECHAT"
     const val CHANNEL_ALIPAY = "ALIPAY"
 

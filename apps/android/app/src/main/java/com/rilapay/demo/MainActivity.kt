@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import com.alipay.sdk.app.EnvUtils
 import com.alipay.sdk.app.PayTask
 import com.rilapay.demo.pay.ApiException
 import com.rilapay.demo.pay.ChannelCapability
@@ -66,6 +67,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        // 沙箱必须显式切 SDK 环境，否则 PayTask 会按正式环境拉起/校验，沙箱单直接失败
+        if (AppConfig.ALIPAY_SANDBOX) {
+            EnvUtils.setEnv(EnvUtils.EnvEnum.SANDBOX)
+        }
         bindViews()
         tvOrderNo.text = "下单时自动生成"
         btnCapability.setOnClickListener { loadCapabilities() }
