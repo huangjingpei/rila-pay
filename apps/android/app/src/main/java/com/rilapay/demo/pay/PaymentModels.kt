@@ -72,10 +72,13 @@ data class SceneCapability(
 
 data class ChannelCapability(
     val channel: String,
+    val mode: String,
     val available: Boolean,
     val scenes: List<SceneCapability>
 ) {
     fun scene(scene: String): SceneCapability? = scenes.firstOrNull { it.scene == scene }
+    /** 服务端渠道模式：SANDBOX / REAL / MOCK，客户端据此切换支付 SDK 环境。 */
+    fun isSandbox(): Boolean = mode.equals("SANDBOX", ignoreCase = true)
 }
 
 /** 金额换算：分 ↔ 元，全部走整数/定点，禁止浮点（契约 1.5）。 */

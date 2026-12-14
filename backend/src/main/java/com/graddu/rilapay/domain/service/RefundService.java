@@ -269,17 +269,32 @@ public class RefundService {
     public void applyRefundNotify(NotifyResult notify) {
         RefundOrder refund = refundRepository.findByOutRefundNo(notify.outRefundNo()).orElseThrow(
                 () -> new ApiException(ApiCode.ORDER_NOT_FOUND, "退款单不存在: " + notify.outRefundNo()));
+        // 幂等短路必须在金额校验之前：多笔部分退款时，后一笔回调携带的累计 refund_fee 必然大于
+        // 已完成退款单的单笔金额；若先比对金额，重复的累计口径回调会被误判 AMOUNT_MISMATCH 而重试到 DEAD。
+        if (refund.getStatus() == RefundStatus.SUCCESS) {
+            log.info("重复退款成功回调，忽略 outRefundNo={}", notify.outRefundNo());
+            return;
+        }
         if (notify.eventType() == com.graddu.rilapay.domain.enums.EventType.REFUND_SUCCEEDED) {
-            // 回调侧的退款金额必须与本地退款单逐笔一致，否则拒绝（避免「小退大」或串单）
+            // 回调侧的退款金额必须与本地退款单逐笔一致，否则拒绝（避免「小退大」或串单）。
+            // 兼容口径：支付宝缺省字段时 refundAmount 可能是累计总退款额（send_back_fee 缺失），
+            // 此时若累计额 == 本退款单已申请额 + 本笔，视为「重复回调携带累计值」，放行不拒绝。
             if (notify.refundAmount() > 0 && notify.refundAmount() != refund.getRefundAmount()) {
-                alertService.alert("REFUND_AMOUNT_MISMATCH", AlertService.CRITICAL, refund.getOutTradeNo(),
-                        "退款回调金额与退款单不符，已拒绝处理",
-                        AlertService.detail("outRefundNo", refund.getOutRefundNo(),
-                                "localRefundAmount", refund.getRefundAmount(),
-                                "channelRefundAmount", notify.refundAmount()));
-                throw new ApiException(ApiCode.AMOUNT_MISMATCH,
-                        "退款回调金额与退款单不符: local=" + refund.getRefundAmount()
-                                + " channel=" + notify.refundAmount());
+                long settled = refundRepository.sumRefundAmount(refund.getOutTradeNo(),
+                        EnumSet.of(RefundStatus.PROCESSING, RefundStatus.SUCCESS));
+                long cumulativeWithThis = settled + refund.getRefundAmount();
+                if (notify.refundAmount() != cumulativeWithThis || settled <= 0) {
+                    alertService.alert("REFUND_AMOUNT_MISMATCH", AlertService.CRITICAL, refund.getOutTradeNo(),
+                            "退款回调金额与退款单不符，已拒绝处理",
+                            AlertService.detail("outRefundNo", refund.getOutRefundNo(),
+                                    "localRefundAmount", refund.getRefundAmount(),
+                                    "channelRefundAmount", notify.refundAmount()));
+                    throw new ApiException(ApiCode.AMOUNT_MISMATCH,
+                            "退款回调金额与退款单不符: local=" + refund.getRefundAmount()
+                                    + " channel=" + notify.refundAmount());
+                }
+                log.info("退款回调携带累计金额，按已退款总额放行 outRefundNo={} cumulative={}",
+                        refund.getOutRefundNo(), notify.refundAmount());
             }
             if (notify.amount() > 0 && refund.getTotalAmount() > 0 && notify.amount() != refund.getTotalAmount()) {
                 alertService.alert("REFUND_TOTAL_MISMATCH", AlertService.CRITICAL, refund.getOutTradeNo(),
@@ -289,10 +304,6 @@ public class RefundService {
                 throw new ApiException(ApiCode.AMOUNT_MISMATCH,
                         "退款回调订单总额与本地不符: local=" + refund.getTotalAmount()
                                 + " channel=" + notify.amount());
-            }
-            if (refund.getStatus() == RefundStatus.SUCCESS) {
-                log.info("重复退款成功回调，忽略 outRefundNo={}", notify.outRefundNo());
-                return;
             }
             refundRepository.finish(refund.getOutRefundNo(), RefundStatus.SUCCESS,
                     notify.channelRefundNo(), notify.occurredAt());

@@ -67,10 +67,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        // 沙箱必须显式切 SDK 环境，否则 PayTask 会按正式环境拉起/校验，沙箱单直接失败
-        if (AppConfig.ALIPAY_SANDBOX) {
-            EnvUtils.setEnv(EnvUtils.EnvEnum.SANDBOX)
-        }
+        // 支付宝 SDK 环境以服务端 capabilities 返回的 mode 为准（切生产无需改客户端）：
+        // 能力查询回来后在 renderCapabilities 里 setEnv；此处先按兜底值初始化，
+        // 避免用户在网络返回前点支付时环境未定。
+        applyAlipayEnv(AppConfig.ALIPAY_SANDBOX_FALLBACK)
         bindViews()
         tvOrderNo.text = "下单时自动生成"
         btnCapability.setOnClickListener { loadCapabilities() }
@@ -129,16 +129,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderCapabilities(list: List<ChannelCapability>) {
         capabilityMap = list.associateBy { it.channel }
+        // 服务端是渠道模式的唯一真相源：支付宝 sandbox=true ⇄ mode=SANDBOX 必须一致。
+        // 据此切 SDK 环境，切生产只改服务端开关即可，客户端不再需要重新发版。
+        val aliMode = capabilityMap[AppConfig.CHANNEL_ALIPAY]?.mode
+        if (!aliMode.isNullOrBlank()) {
+            val sandbox = aliMode.equals("SANDBOX", ignoreCase = true)
+            applyAlipayEnv(sandbox)
+            appendLog("支付宝 SDK 环境已按服务端 mode=$aliMode 设为 ${if (sandbox) "SANDBOX(沙箱版)" else "ONLINE(正式版)"}")
+        }
         val lines = mutableListOf<String>()
         for (c in list) {
             val appScene = c.scene(AppConfig.SCENE)
             val mark = if (appScene?.available == true) "可用" else "不可用"
             val reason = appScene?.reasonCode?.let { " ${it} ${appScene.reasonMessage ?: ""}" } ?: ""
-            lines.add("${c.channel} · ${appScene?.productName ?: AppConfig.SCENE} → $mark$reason")
+            lines.add("${c.channel} · ${c.mode} · ${appScene?.productName ?: AppConfig.SCENE} → $mark$reason")
         }
         tvCapability.text = if (lines.isEmpty()) "未返回能力数据" else lines.joinToString("\n")
         appendLog("P14 能力：${lines.joinToString(" | ")}")
         refreshPayButtons()
+    }
+
+    /** 真正调用 EnvUtils.setEnv 的唯一出口，重复设置同一环境会被记住，避免无谓重置。 */
+    private var alipayEnvSandbox: Boolean? = null
+
+    private fun applyAlipayEnv(sandbox: Boolean) {
+        if (alipayEnvSandbox == sandbox) return
+        EnvUtils.setEnv(if (sandbox) EnvUtils.EnvEnum.SANDBOX else EnvUtils.EnvEnum.ONLINE)
+        alipayEnvSandbox = sandbox
     }
 
     /** 能力不可用时置灰按钮，避免「点了没反应」的入口（01 §1.3 / 02 P14） */
@@ -239,6 +256,10 @@ class MainActivity : AppCompatActivity() {
             appendLog("channelParams 缺少 orderStr，无法拉起支付宝")
             showStatus("缺少 orderStr", "#D83931")
             return
+        }
+        // 拉起前再校准一次：若能力查询已返回，以服务端 mode 为准；否则沿用 onCreate 的兜底值。
+        capabilityMap[AppConfig.CHANNEL_ALIPAY]?.mode?.let { mode ->
+            applyAlipayEnv(mode.equals("SANDBOX", ignoreCase = true))
         }
         // 手机未安装支付宝客户端时无法拉起收银台，提前给出明确提示
         val installed = try {

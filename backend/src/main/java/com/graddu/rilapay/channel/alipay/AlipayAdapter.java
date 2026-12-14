@@ -341,8 +341,10 @@ public class AlipayAdapter implements PaymentChannelAdapter {
         String eventId = "ALI-" + Crypto.sha256Hex(dedupeSource).substring(0, 24);
         if (refund) {
             // 支付宝退款成功通知：部分退款 trade_status=TRADE_SUCCESS，全额退款 trade_status=TRADE_CLOSED。
-            // 原实现只把 SUCCESS/FINISHED 当退款成功，全额退款（CLOSED）会被误判成 REFUND_FAILED。
-            long refundFee = cents(params.get("refund_fee"));
+            // 官方字段语义（FAQ 05osvb 2.12）：send_back_fee=本笔实际退款额，refund_fee=该交易累计总退款额。
+            // 退款单金额校验必须拿「本笔」：多笔部分退款时第 2 笔起累计值会大于单笔退款单，
+            // 若误用 refund_fee 会把正常回调判成 AMOUNT_MISMATCH，重试到 DEAD。
+            long refundFee = refundAmountOf(params);
             EventType type = refundFee > 0 ? EventType.REFUND_SUCCEEDED : EventType.REFUND_FAILED;
             return new NotifyResult(eventId, tradeStatus, type, params.get("out_trade_no"),
                     params.get("out_biz_no"), params.get("trade_no"), null, total,
@@ -462,6 +464,19 @@ public class AlipayAdapter implements PaymentChannelAdapter {
 
     private String yuan(long cents) {
         return BigDecimal.valueOf(cents, 2).toPlainString();
+    }
+
+    /**
+     * 退款回调的「本笔退款额」：优先 send_back_fee（本次实际退款），
+     * 缺省时才回退 refund_fee（累计总退款额，边沿情况下支付宝只给这个字段）。
+     * 单测直接覆盖本方法，避免依赖真实支付宝回调构造签名报文。
+     */
+    static long refundAmountOf(Map<String, String> params) {
+        String perRefund = params.get("send_back_fee");
+        String cumulative = params.get("refund_fee");
+        String raw = perRefund != null && !perRefund.isBlank() ? perRefund
+                : (cumulative != null && !cumulative.isBlank() ? cumulative : null);
+        return raw == null ? 0L : new BigDecimal(raw).movePointRight(2).longValueExact();
     }
 
     private long cents(String yuan) {

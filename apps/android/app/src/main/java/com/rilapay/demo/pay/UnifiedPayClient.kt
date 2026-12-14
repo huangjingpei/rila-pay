@@ -146,7 +146,12 @@ class UnifiedPayClient(
                     )
                 }
             }
-            list.add(ChannelCapability(c.optString("channel"), c.optBoolean("available", false), scenes))
+            list.add(ChannelCapability(
+                channel = c.optString("channel"),
+                mode = c.optString("mode"),
+                available = c.optBoolean("available", false),
+                scenes = scenes
+            ))
         }
         return list
     }
