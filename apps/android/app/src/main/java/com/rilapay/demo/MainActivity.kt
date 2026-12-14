@@ -90,7 +90,7 @@ class MainActivity : AppCompatActivity() {
         PayReturnBus.consume()?.let { result ->
             appendLog(PayReturnBus.describe(result.errCode))
             if (currentOutTradeNo != null) {
-                showStatus("结果确认中…", "#E37318")
+                showStatus("正在确认是否到账…", "#E37318")
                 startPolling()
             }
         }
@@ -182,7 +182,7 @@ class MainActivity : AppCompatActivity() {
         appendLog("P1 OK status=${payment.status} nextAction=${payment.nextAction}")
         appendLog("channelParams=${payment.channelParams}")
         tvDetail.text = detailText(payment, null)
-        showStatus("等待用户支付", "#E37318")
+        showStatus("已下单，正在打开支付宝收银台…", "#E37318")
 
         when (payment.channel) {
             AppConfig.CHANNEL_WECHAT -> launchWechat(payment)
@@ -235,6 +235,19 @@ class MainActivity : AppCompatActivity() {
             showStatus("缺少 orderStr", "#D83931")
             return
         }
+        // 手机未安装支付宝客户端时无法拉起收银台，提前给出明确提示
+        val installed = try {
+            packageManager.getPackageInfo("com.eg.android.AlipayGphone", 0)
+            true
+        } catch (e: Exception) {
+            false
+        }
+        if (!installed) {
+            appendLog("未检测到支付宝客户端（com.eg.android.AlipayGphone），无法拉起收银台")
+            showStatus("未安装支付宝 APP", "#D83931")
+            tvDetail.text = "手机上还没有安装支付宝。\n请先安装支付宝，用沙箱买家账号登录后再重新下单支付。\n当前订单 ${payment.outTradeNo} 仍为 PAYING，可点「重新查询」确认。"
+            return
+        }
         val activity = this
         io.execute {
             // PayTask.payV2 必须在非主线程调用
@@ -242,9 +255,29 @@ class MainActivity : AppCompatActivity() {
             val resultStatus = result["resultStatus"] ?: "-"
             val memo = result["memo"] ?: ""
             ui.post {
-                appendLog("支付宝 SDK 返回 resultStatus=$resultStatus memo=$memo（仅提示，以 P2 为准）")
-                showStatus("结果确认中…", "#E37318")
-                startPolling()
+                val desc = when (resultStatus) {
+                    "9000" -> "支付宝 SDK 提示：支付成功"
+                    "8000", "6004" -> "支付宝 SDK 提示：处理中"
+                    "4000" -> "支付宝 SDK 提示：支付失败"
+                    "6001" -> "支付宝 SDK 提示：用户取消"
+                    "6002" -> "支付宝 SDK 提示：网络异常"
+                    else -> "支付宝 SDK 返回 resultStatus=$resultStatus"
+                }
+                appendLog("$desc memo=$memo（仅提示，以 P2 查询为准）")
+                when (resultStatus) {
+                    "6001" -> {
+                        showStatus("已取消支付", "#8F959E")
+                        tvDetail.text = "outTradeNo: ${currentOutTradeNo}\n支付宝收银台已取消，可重新点蓝色按钮下单"
+                    }
+                    "4000", "6002" -> {
+                        showStatus(desc, "#D83931")
+                        tvDetail.text = "outTradeNo: ${currentOutTradeNo}\nSDK resultStatus=$resultStatus memo=$memo"
+                    }
+                    else -> {
+                        showStatus("已返回，正在确认是否到账…", "#E37318")
+                        startPolling()
+                    }
+                }
             }
         }
     }
@@ -298,8 +331,8 @@ class MainActivity : AppCompatActivity() {
         when (payment.status) {
             "PAID" -> {
                 polling = false
-                showStatus("支付成功", "#2EA121")
-                appendLog("支付成功：以 P2 查询结果为准，可进入发货/开通权益流程")
+                showStatus("✅ 支付成功", "#2EA121")
+                appendLog("支付成功：以 P2 查询结果为准，paidAmount=${payment.paidAmount} 分，channelTradeNo=${payment.channelTradeNo ?: "-"}")
             }
             "CLOSED" -> {
                 polling = false

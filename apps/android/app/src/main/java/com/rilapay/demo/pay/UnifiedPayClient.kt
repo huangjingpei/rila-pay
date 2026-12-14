@@ -165,7 +165,7 @@ class UnifiedPayClient(
         val nonce = randomAlnum(32)
         val signature = signer.sign(method, pathWithQuery, timestamp, nonce, body)
 
-        val conn = (URL(baseUrl + pathWithQuery).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(joinUrl(baseUrl, pathWithQuery)).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
@@ -210,6 +210,14 @@ class UnifiedPayClient(
         val stream = if (status in 200..299) conn.inputStream else conn.errorStream
         if (stream == null) return ""
         return BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }
+    }
+
+    /** 拼接基地址与接口路径：基地址可能已带 /v1（如 https://host/v1），避免出现 /v1/v1。 */
+    private fun joinUrl(base: String, path: String): String {
+        val b = base.trimEnd('/')
+        val p = if (path.startsWith("/")) path else "/$path"
+        val normalizedBase = if (b.endsWith("/v1") && p.startsWith("/v1/")) b.removeSuffix("/v1") else b
+        return normalizedBase + p
     }
 
     private fun codeForStatus(status: Int): String = when (status) {

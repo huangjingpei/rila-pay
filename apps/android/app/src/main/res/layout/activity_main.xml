@@ -113,6 +113,37 @@
             android:textColor="#3370FF"
             android:textSize="14sp" />
 
+        <!-- 测试步骤 -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="16dp"
+            android:paddingBottom="6dp"
+            android:text="怎么测试 / 什么算成功"
+            android:textColor="#1F2329"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#EAF2FF"
+            android:lineSpacingExtra="3dp"
+            android:padding="12dp"
+            android:text="测试步骤：
+① 上方渠道显示「ALIPAY · APP支付 → 可用」
+② 点下方蓝色按钮「用支付宝支付」，手机会自动打开支付宝收银台
+③ 在支付宝里用沙箱买家账号登录，确认付款 0.10 元
+④ 返回本页，看到绿色「支付成功」即成功
+
+成功标准（缺一不可）：
+· 本页大字变成绿色「支付成功」
+· 金额显示 paidAmount = 0.10 元
+· 出现支付宝交易号 channelTradeNo（2026 开头长数字）
+· 运行日志最后出现「支付成功」"
+            android:textColor="#1F2329"
+            android:textSize="12sp" />
+
         <!-- 支付方式 -->
         <Button
             android:id="@+id/btnWechat"
@@ -154,7 +185,7 @@
                 android:id="@+id/tvStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="尚未下单"
+                android:text="尚未下单：先点上面的蓝色按钮"
                 android:textColor="#8F959E"
                 android:textSize="20sp"
                 android:textStyle="bold" />
