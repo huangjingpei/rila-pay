@@ -271,10 +271,8 @@ if(mchRefundNo 已存在) throw "商户退款单号已存在";
 
 | 优先级 | 动作 | 依据 |
 |---|---|---|
-| P2 可选 | 补偿查单加**分页批处理**（避免数据量增长后全表扫描） | §7.1 Jeepay 100/页 |
-| P2 可选 | 状态机迁移导出成图（与 `21` 号 Kill Bill 建议合并做） | `21` §4.1 |
-| 二期评估 | 若做分账，参考 `t_pay_order_division_record` 的账号快照 + ROUND_FLOOR + 四态 | §7.2，对应 docs/03 P2-10 |
-| 明确不做 | 多商户/服务商/MQ/Redis/分账 — 单商户过度设计 | §1、§9 |
+| 已落地 | 补偿查单/超时关单/退款补偿改为**每轮最多 100 条、最早优先**（`findTop100...OrderBy...Asc`） | §7.1 Jeepay 100/页（2026-12-16） |
+| 明确不做 | 状态机迁移导出成图（非核心工具）；多商户/服务商/MQ/Redis/分账 — 单商户过度设计 | §1、§9 |
 
 结合 `20`/`21` 两号文档，跨四个标杆（payment-gateway、DaxPay、Kill Bill、Jeepay）的**唯一必做项曾是 fail-fast 开关**（`SecurityStartupCheck` 加 `production-hardening`，已于 2026-12-16 落地，默认关、`channel-mode=real` 时生效），其余均为 P2 可选或明确不做。这个结论经过四轮精读验证，稳定。
 

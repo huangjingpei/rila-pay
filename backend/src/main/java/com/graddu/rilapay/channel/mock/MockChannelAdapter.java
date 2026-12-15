@@ -486,6 +486,28 @@ public class MockChannelAdapter implements PaymentChannelAdapter {
                 Crypto.sha256Hex(content), "text/csv; charset=utf-8", null);
     }
 
+    @Override
+    public String notifySuccessBody() {
+        if (channel != Channel.WECHAT) {
+            return "success";
+        }
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("code", "SUCCESS");
+        body.put("message", "成功");
+        return Json.toJson(body);
+    }
+
+    @Override
+    public String notifyFailBody(String message) {
+        if (channel != Channel.WECHAT) {
+            return "fail";
+        }
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("code", "FAIL");
+        body.put("message", message == null ? "" : message);
+        return Json.toJson(body);
+    }
+
     private void sleep() {
         long latency = properties.getMock().getLatencyMs();
         if (latency > 0) {

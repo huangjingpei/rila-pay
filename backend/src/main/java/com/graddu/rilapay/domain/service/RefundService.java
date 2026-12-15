@@ -370,7 +370,7 @@ public class RefundService {
 
     /** 超时仍处于 PROCESSING 的退款单，交给补偿任务查单纠偏。 */
     public List<RefundOrder> pendingForCompensation(int timeoutSeconds) {
-        return refundRepository.findByStatusInAndCreatedAtBefore(
+        return refundRepository.findTop100ByStatusInAndCreatedAtBeforeOrderByCreatedAtAsc(
                 EnumSet.of(RefundStatus.PROCESSING), Instant.now().minusSeconds(timeoutSeconds));
     }
 

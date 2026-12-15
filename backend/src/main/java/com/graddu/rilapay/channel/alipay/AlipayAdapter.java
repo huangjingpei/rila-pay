@@ -436,6 +436,16 @@ public class AlipayAdapter implements PaymentChannelAdapter {
         return ApiCode.CHANNEL_FAILED;
     }
 
+    @Override
+    public String notifySuccessBody() {
+        return "success";
+    }
+
+    @Override
+    public String notifyFailBody(String message) {
+        return "fail";
+    }
+
     private ChannelException mapException(AlipayApiException e, String action) {
         return classifyException(e.getMessage(), action);
     }

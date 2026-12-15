@@ -117,4 +117,14 @@ public class GuardedChannelAdapter implements PaymentChannelAdapter {
     public Optional<String> defaultAppId(Scene scene) {
         return delegate.defaultAppId(scene);
     }
+
+    @Override
+    public String notifySuccessBody() {
+        return delegate.notifySuccessBody();
+    }
+
+    @Override
+    public String notifyFailBody(String message) {
+        return delegate.notifyFailBody(message);
+    }
 }

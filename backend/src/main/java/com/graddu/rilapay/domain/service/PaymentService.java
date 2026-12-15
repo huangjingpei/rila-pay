@@ -507,11 +507,12 @@ public class PaymentService {
 
     public List<PaymentOrder> pendingForCompensation(int timeoutSeconds) {
         Instant before = Instant.now().minusSeconds(timeoutSeconds);
-        return paymentRepository.findByStatusAndCreatedAtBefore(PaymentStatus.PAYING, before);
+        return paymentRepository.findTop100ByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(
+                PaymentStatus.PAYING, before);
     }
 
     public List<PaymentOrder> expiredUnpaid() {
-        return paymentRepository.findByStatusInAndExpireAtBefore(
+        return paymentRepository.findTop100ByStatusInAndExpireAtBeforeOrderByExpireAtAsc(
                 EnumSet.of(PaymentStatus.INIT, PaymentStatus.PAYING), Instant.now());
     }
 

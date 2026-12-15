@@ -19,9 +19,12 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
 
     Optional<PaymentOrder> findByOutTradeNo(String outTradeNo);
 
-    List<PaymentOrder> findByStatusInAndExpireAtBefore(Collection<PaymentStatus> statuses, Instant now);
+    /** 补偿查单每轮最多处理 100 条，按最早创建优先，避免数据量增长后一次扫全表。 */
+    List<PaymentOrder> findTop100ByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(PaymentStatus status, Instant before);
 
-    List<PaymentOrder> findByStatusAndCreatedAtBefore(PaymentStatus status, Instant before);
+    /** 超时关单每轮最多处理 100 条，按最早过期优先。 */
+    List<PaymentOrder> findTop100ByStatusInAndExpireAtBeforeOrderByExpireAtAsc(Collection<PaymentStatus> statuses,
+                                                                             Instant now);
 
     List<PaymentOrder> findByPaidAtBetween(Instant start, Instant end);
 

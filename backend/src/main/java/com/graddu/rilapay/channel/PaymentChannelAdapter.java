@@ -51,4 +51,10 @@ public interface PaymentChannelAdapter {
     default Optional<String> defaultAppId(Scene scene) {
         return Optional.empty();
     }
+
+    /** 回调处理成功时应答体：平台约定格式由渠道适配器自己给出，控制器不再按渠道写分支。 */
+    String notifySuccessBody();
+
+    /** 回调处理失败时应答体（平台非 2xx 才会重试，应答体同样按渠道约定）。 */
+    String notifyFailBody(String message);
 }

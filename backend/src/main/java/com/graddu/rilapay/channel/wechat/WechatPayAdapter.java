@@ -496,6 +496,22 @@ public class WechatPayAdapter implements PaymentChannelAdapter {
         return Optional.ofNullable(cfg.getAppIds().get(scene.name())).filter(this::notBlank);
     }
 
+    @Override
+    public String notifySuccessBody() {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("code", "SUCCESS");
+        body.put("message", "成功");
+        return Json.toJson(body);
+    }
+
+    @Override
+    public String notifyFailBody(String message) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("code", "FAIL");
+        body.put("message", message == null ? "" : message);
+        return Json.toJson(body);
+    }
+
     private ChannelException mapException(Exception e, String action) {
         String message = e.getMessage() == null ? "" : e.getMessage();
         if (message.contains("timeout") || message.contains("Timeout") || message.contains("timed out")) {

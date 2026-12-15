@@ -23,7 +23,9 @@ public interface RefundOrderRepository extends JpaRepository<RefundOrder, Long>,
 
     List<RefundOrder> findByOutTradeNoAndStatusIn(String outTradeNo, Collection<RefundStatus> statuses);
 
-    List<RefundOrder> findByStatusInAndCreatedAtBefore(Collection<RefundStatus> statuses, Instant before);
+    /** 退款补偿查单每轮最多处理 100 条，按最早创建优先。 */
+    List<RefundOrder> findTop100ByStatusInAndCreatedAtBeforeOrderByCreatedAtAsc(Collection<RefundStatus> statuses,
+                                                                               Instant before);
 
     @Query("select coalesce(sum(r.refundAmount), 0) from RefundOrder r where r.outTradeNo = :outTradeNo and r.status in :statuses")
     long sumRefundAmount(@Param("outTradeNo") String outTradeNo,

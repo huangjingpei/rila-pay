@@ -56,17 +56,14 @@
 
 ### 🔵 建议做（P2，锦上添花，可选）
 
-**改进 2：把回调应答格式收归渠道适配器**
+**改进 2：把回调应答格式收归渠道适配器（✅ 已落地，2026-12-16）**
 - **来源**：第 1 步 payment-gateway 的 `buildNotifyResponse` 设计。
-- **现状**：本项目在 `NotifyApiController` 集中返回应答；支付宝 `success`、微信 `{"code":"SUCCESS","message":"成功"}` 的应答格式由控制器按渠道方法直接返回。
-- **改法**：给 `PaymentChannelAdapter` 加 `notifySuccessBody()/notifyFailBody()` 默认方法，控制器按渠道取。渠道增多时收益才显现——**当前只有一个真实渠道，优先级低**。
+- **落地**：`PaymentChannelAdapter` 增加 `notifySuccessBody()` / `notifyFailBody(message)` 两个方法，支付宝返回 `success`/`fail`，微信返回 `{"code":"SUCCESS","message":"成功"}` / `{"code":"FAIL","message":...}`；MOCK 适配器按渠道复用同一格式。控制器不再按渠道写分支。
 
-**改进 2b：状态机合法迁移导出图 + 回归校验（来自第 4 步 Kill Bill，`docs/21 §4.1`）**
-- **做什么**：加一个测试/工具，把 `PaymentStatus`/`RefundStatus` 各 `casXxx` 里合法的 `from → to` 迁移导出为 Mermaid/DOT 图作为 golden file；状态机迁移改动时图随之变化，便于 review。
-- **不改业务代码**，只新增测试/工具类。
-
-**改进 3：SPI 注册表（远期，不做）**
-- 第 1 步的 `PaymentChannelRouter` 和第 2 步的策略工厂都指向"渠道可插拔"。但本项目是单商户自用、渠道固定（支付宝实/微信 MOCK），做注册表属于过度设计。**明确记为"若未来产品化为多商户平台再考虑"，现在不做。**
+**明确不做（已从待办清理）**
+- 状态机迁移导出图（Kill Bill，仅测试/评审工具，非核心功能）。
+- SPI 自动注册表（单商户固定两渠道，过度设计）。
+- 补偿查单已改为每轮最多 100 条、按最早创建优先（Jeepay 思路，已落地，不再作为待办）。
 
 ### ❌ 明确不做（避免被带偏）
 
