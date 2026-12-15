@@ -261,10 +261,17 @@ class MainActivity : AppCompatActivity() {
             showStatus("缺少 orderStr", "#D83931")
             return
         }
-        // 拉起前再校准一次：若能力查询已返回，以服务端 mode 为准；否则沿用 onCreate 的兜底值。
-        capabilityMap[AppConfig.CHANNEL_ALIPAY]?.mode?.let { mode ->
-            applyAlipayEnv(mode.equals("SANDBOX", ignoreCase = true))
+        // 拉起前必须以服务端返回的 mode 为准；拿不到就拒绝拉起，绝不能沿用兜底值把真实单切到沙箱。
+        val aliMode = capabilityMap[AppConfig.CHANNEL_ALIPAY]?.mode
+        if (aliMode.isNullOrBlank()) {
+            appendLog("未获取到 ALIPAY 渠道 mode，拒绝拉起支付（避免真实订单被切到沙箱环境）")
+            showStatus("渠道模式未知", "#D83931")
+            tvDetail.text = "尚未获取到服务端渠道能力（ALIPAY.mode），无法确定支付宝 SDK 环境。\n" +
+                "请等待能力查询完成或点「能力查询」重试；当前订单 ${payment.outTradeNo} 仍为 PAYING，可「重新查询」。"
+            return
         }
+        val sandboxNow = aliMode.equals("SANDBOX", ignoreCase = true)
+        applyAlipayEnv(sandboxNow)
         // 手机未安装支付宝客户端时无法拉起收银台，提前给出明确提示
         val installed = try {
             packageManager.getPackageInfo("com.eg.android.AlipayGphone", 0)
@@ -275,14 +282,12 @@ class MainActivity : AppCompatActivity() {
         if (!installed) {
             appendLog("未检测到支付宝客户端（com.eg.android.AlipayGphone），无法拉起收银台")
             showStatus("未安装支付宝 APP", "#D83931")
-            tvDetail.text = "手机上还没有安装支付宝。\n请先安装支付宝，用沙箱买家账号登录后再重新下单支付。\n当前订单 ${payment.outTradeNo} 仍为 PAYING，可点「重新查询」确认。"
+            tvDetail.text = "手机上还没有安装支付宝。\n请先安装支付宝客户端后再重新下单支付（沙箱环境需登录沙箱买家账号）。\n当前订单 ${payment.outTradeNo} 仍为 PAYING，可点「重新查询」确认。"
             return
         }
         // 沙箱单必须由「支付宝客户端沙箱版 + 沙箱买家账号」支付。
         // 用正式版支付宝付沙箱单，官方会报「你的访问已超时，请稍后再试」。
         // 拉起前强提示一次，避免用户被误导为服务端/网络故障。
-        val sandboxNow = capabilityMap[AppConfig.CHANNEL_ALIPAY]?.mode
-            ?.equals("SANDBOX", ignoreCase = true) ?: AppConfig.ALIPAY_SANDBOX_FALLBACK
         if (sandboxNow && !alipaySandboxConfirmed) {
             appendLog("沙箱支付前置提示：必须用沙箱版支付宝钱包 + 沙箱买家账号，正式版会报「访问已超时」")
             AlertDialog.Builder(this)
