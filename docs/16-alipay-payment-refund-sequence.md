@@ -26,7 +26,7 @@
 - **通道二 · 主动查单（pull，兜底路径）**：服务端调 `alipay.trade.query`，经 `applyQueryResult` 按渠道结果纠偏。它有**两个触发源**——用户/控制台手动点「查单同步」（`refresh=true`）、定时补偿任务（`CompensationJob`，每 15s 扫超时订单）。
 
 两个触发源**共用同一段写入逻辑**（`sync()` → `applyQueryResult()`），不是两条独立路径。
-理解「**2 条通道 + 2 个触发源**」这个结构，下面的异步/并行设计才不会误读成「三条赛道赛跑」。
+理解「**2 条通道 + 3 个状态写入入口**（回调 1 个 + 查单 2 个触发源）」这个结构，下面的异步/并行设计才不会误读成「三条赛道赛跑」。
 
 ---
 
@@ -181,7 +181,7 @@ sequenceDiagram
 | 通道二 · 触发源B2 定时补偿 | 服务端定时 | 最可靠 | ≤15s + 订单需满 120s | 兜底（自动） |
 
 关键点：**B1 与 B2 不是两条独立路径**，它们共用 `sync()` → `applyQueryResult()` 这**一个**写入方法，
-区别只在触发方式（人点 / 定时）。所以准确说法是「两条通道、三个触发源」，而非「三条写入路径」。
+区别只在触发方式（人点 / 定时）。所以准确说法是「两条通道、三个写入入口（回调 + 手动查单 + 定时补偿）」，而非「三条独立写入路径」。
 时序图里的 `par` 块表达「回调与查单在时间上可能重叠、互不等待」，**不表达「三路赛跑抢先写入」**——
 语义上回调优先，查单只在回调缺失/超时时纠偏。
 
@@ -189,7 +189,7 @@ sequenceDiagram
 
 1. **回调幂等（eventId + 去重表）**：`NotifyService.claim()` 用 `通道 + eventId` 唯一键领取处理权；
    已 `PROCESSED/IGNORED/DEAD` 直接应答成功但不重复处理；处理中未超 30s 也跳过；
-   失败最多重试 5 次后置 `DEAD` 告警。**语义是「处理成功过」而非「见过」**——失败的允许重投。
+   失败最多重试 5 次后置 `DEAD`（写 `ERROR` 日志 + `NOTIFY_DEAD` 指标，未落 `alert_record`）。**语义是「处理成功过」而非「见过」**——失败的允许重投。
 2. **状态机 CAS（收敛点）**：这是两条通道的**唯一汇合处**。`applyPaymentNotify` 与 `applyQueryResult`
    最终都调用 `casPaid(outTradeNo, {INIT,PAYING}, PAID, …)`（JPQL 条件更新，数据库行锁级原子）。
    **两条通道即便同时到达，也只有一个拿到 `updated>0`**，其余返回 0 行直接忽略、不发事件。
@@ -231,8 +231,8 @@ sequenceDiagram
     participant ALI as 支付宝服务器(沙箱网关)
 
     用户->>Console: 订单详情点「发起退款」填金额/原因
-    Console->>Server: POST /api/console/refunds<br/>(X-Console-Token, outRefundNo, outTradeNo,<br/>refundAmount, totalAmount, reason)
-    Server->>Server: 校验:币种CNY/单笔≤实收/累计不超/幂等<br/>(totalAmount须等于本地实收)
+    Console->>Server: POST /api/console/refunds<br/>(X-Console-Token, outTradeNo, refundAmount, reason;<br/>服务端自动生成 outRefundNo)
+    Server->>Server: 校验:币种CNY/单笔≤实收/累计不超/幂等<br/>(totalAmount 若传入须等于本地实收，控制台不传)
     Server->>DB: CAS 预占 reserveRefundAmount(防并发超退)
     Server->>DB: INSERT 退款单 status=APPLIED
     Server->>ALI: alipay.trade.refund<br/>(out_trade_no,out_request_no,<br/>refund_amount,refund_reason)
@@ -330,8 +330,7 @@ sequenceDiagram
 
 **退款同样是两条通道**：通道一 = 异步回调（主）；通道二 = 主动查单（兜底），其两个触发源分别是
 定时补偿（`RefundCompensationJob`，>120s 的 PROCESSING，每 15s）与控制台手动刷新/重试。
-与支付对称：B1/B2 共用 `applyRefundQuery()` 一个写入方法；两通道收敛于退款单 `finish()` 的条件更新，
-`SUCCESS` 幂等短路前置，保证只生效一次。
+与支付对称：B1/B2 共用 `applyRefundQuery()` 一个写入方法；两通道收敛于退款单 `finish()`（按 `outRefundNo` 更新，不是 SQL 条件更新；靠调用前状态判断与 `SUCCESS` 幂等短路保证只生效一次）。
 
 ---
 

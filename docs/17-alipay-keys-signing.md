@@ -56,11 +56,11 @@
 
 ## 4. 配置值怎么被读成密钥文本（`choose` + `Crypto.readKeyText`）
 
-- `choose(inline, path)`：内联值（纯 Base64）非空则用它，否则用文件路径。两类字段都支持「内联」与「路径」两种写法：
+- `choose(inline, path)`（`AlipayAdapter` 私有方法）：内联值（纯 Base64）非空则用它，否则用文件路径。两类字段都支持「内联」与「路径」两种写法：
   `ALIPAY_APP_PRIVATE_KEY` / `ALIPAY_APP_PRIVATE_KEY_PATH`、`ALIPAY_PUBLIC_KEY` / `ALIPAY_PUBLIC_KEY_PATH`。
-- `Crypto.read(pemOrPath)`：含 `BEGIN` 字样 → 当作 PEM 内容原样返回；否则若路径指向存在的文件 → 读文件；
-  都不是 → 当作纯 Base64 内容本身。
-- `Crypto.readKeyText()`：去掉 `-----BEGIN/END ...-----` 头尾，再去掉所有空白字符，统一归一化为**纯 Base64 单行**。
+- `Crypto.readKeyText(pemOrPath)`：先经私有 `Crypto.read(pemOrPath)` 取原文（含 `BEGIN` 字样 → 当作 PEM 内容原样返回；
+  否则若路径指向存在的文件 → 读文件；都不是 → 当作纯 Base64 内容本身），再去掉 `-----BEGIN/END ...-----` 头尾
+  与所有空白字符，统一归一化为**纯 Base64 单行**。
   这正是「PEM 文件」和「复制来的 Base64 字符串」能混用的原因。
 
 > 沙箱特别提醒：沙箱的 APPID、应用私钥、支付宝公钥是**一整套配套**的，和生产不能混。

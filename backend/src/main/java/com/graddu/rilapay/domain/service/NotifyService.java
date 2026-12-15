@@ -34,7 +34,7 @@ public class NotifyService {
 
     /** 处理成功或已明确放弃的状态：再次收到同一 eventId 直接应答成功。 */
     private static final Set<String> SETTLED = Set.of("PROCESSED", "IGNORED", "DEAD");
-    /** 同一事件最多处理次数，超过后置 DEAD 并告警，等待人工介入。 */
+    /** 同一事件最多处理次数，超过后置 DEAD（写错误日志 + NOTIFY_DEAD 指标），等待人工介入。 */
     private static final int MAX_ATTEMPTS = 5;
     /** PROCESSING 超过该时长视为「处理它的进程已崩溃」，允许重投重新处理。 */
     private static final Duration PROCESSING_STALE = Duration.ofSeconds(30);

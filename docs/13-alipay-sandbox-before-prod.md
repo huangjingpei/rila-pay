@@ -262,7 +262,7 @@ cd /e/rilapay && bash backend/scripts/verify-paid-chain.sh        # 默认 18099
 3. `GuardedChannelAdapter` 把这些失败计入熔断，连续 5 次即踢开熔断 30 秒；
 4. 熔断期内所有下单/查单不打到渠道，直接返回 50002。
 
-**修复（四项，43 项测试全绿已上线 v20261215035618）**：
+**修复（四项，修复时 43 项测试全绿已上线 v20261215035618；2026-12-16 复核补 1 项退款回归用例后共 44 项全绿）**：
 - `ChannelError` 新增 `circuitRelevant` 标记；`transientOf()` 用于网关瞬时错误；
 - `AlipayAdapter.classifyException` 把 504/5xx/HTML 错误页归为 `GATEWAY_TRANSIENT`
   （`CHANNEL_TIMEOUT` 可重试但 `circuitRelevant=false`），签名匹配改精确关键词；

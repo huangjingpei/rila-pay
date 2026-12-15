@@ -128,7 +128,7 @@ public void testStateMachine() throws Exception {
 | 交易类型建模 | 7 类（AUTHORIZE/CAPTURE/PURCHASE/REFUND/CREDIT/VOID/CHARGEBACK）每类独立状态机 | 2 类（支付单 6 态 / 退款单 5 态） | 我们是单商户 APP 支付，7 类过重，不需要 |
 | 操作结果维度 | 4 维（SUCCESS/FAILURE/PENDING/EXCEPTION） | 二值推进（CAS 到 PAID/CLOSED/SUCCESS/FAIL） | **它有我们没有的区分**（见 §4） |
 | 中间态 | 每类都有 `_PENDING` | 支付用 `PAYING` 近似，退款用 `PROCESSING` | 语义对等，命名不同 |
-| 异步完成 | `*Completed` 类族 + 框架喂 operationResult | `applyPaymentNotify`/`applyQueryResult` 三条路径写状态 | 都是异步收敛到终态 |
+| 异步完成 | `*Completed` 类族 + 框架喂 operationResult | 两个写入方法：`applyPaymentNotify`（回调）与 `applyQueryResult`（手动查单/补偿共用）；关单分支走 `casClosed` | 都是异步收敛到终态 |
 | 补偿 | janitor 扫 PENDING/UNKNOWN + 账号锁 | `CompensationJob`/`RefundCompensationJob` 扫超时 + CAS | **同构**，我们靠 CAS 而非分布式锁 |
 | 租户定制 | `StateMachineConfigCache` 支持租户级覆盖 | 无（单商户） | 我们不需要 |
 | 可视化/测试 | DOT 导出（配置生成图） | 无，时序图靠人工画在 docs/16 | **明确差距，可低成本补**（见 §4） |

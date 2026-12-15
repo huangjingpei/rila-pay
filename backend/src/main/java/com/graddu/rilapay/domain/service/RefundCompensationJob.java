@@ -22,7 +22,7 @@ public class RefundCompensationJob {
         this.refundService = refundService;
     }
 
-    @Scheduled(initialDelayString = "25000", fixedDelayString = "${rilapay.compensation.scan-interval-ms:60000}")
+    @Scheduled(initialDelayString = "25000", fixedDelayString = "${rilapay.compensation.scan-interval-ms:15000}")
     public void scan() {
         if (!properties.getCompensation().isEnabled()) {
             return;

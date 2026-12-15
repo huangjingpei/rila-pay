@@ -132,7 +132,8 @@ public class RilapayProperties {
     @Setter
     public static class Compensation {
         private boolean enabled = true;
-        private long scanIntervalMs = 60_000;
+        /** 与 application.yml 默认值保持一致：15s（缩短回调丢失时的状态滞后窗口）。 */
+        private long scanIntervalMs = 15_000;
         private int payingTimeoutSeconds = 120;
         private int refundTimeoutSeconds = 120;
     }

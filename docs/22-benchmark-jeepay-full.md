@@ -40,7 +40,7 @@
 | `ITransferService` | `transfer / query` | 转账 |
 | `IChannelUserService` | `buildUserRedirectUrl / getChannelUserId` | 渠道用户 ID（JSAPI 场景） |
 
-对照本项目：`PaymentChannelAdapter` 是**一个九方法接口**（`18` 已核对），Jeepay 是**按动作拆成 9 个接口**。两者各有取舍——Jeepay 让"只有查单能力的渠道"不必实现下单，本项目让"一个适配器看全能力"。docs/03 A1 判定本项目更收敛，这个判断成立。
+对照本项目：`PaymentChannelAdapter` 是**一个统一接口（10 个抽象方法 + 1 个默认方法 `defaultAppId`）**，Jeepay 是**按动作拆成 9 个接口**。两者各有取舍——Jeepay 让"只有查单能力的渠道"不必实现下单，本项目让"一个适配器看全能力"。docs/03 A1 判定本项目更收敛，这个判断成立。
 
 ### 2.2 两级 Bean 名路由（核心设计）
 
@@ -78,7 +78,7 @@ UNIQUE KEY `Uni_AppId_WayCode` (`app_id`, `if_code`, `way_code`)
 // → 返回第一个启用接口的通道
 ```
 
-**结论**：Jeepay 有"多通道绑定"的数据模型，但运行时 `getOne(..., false)` **只取第一个启用接口**，并没有按费率/权重/轮询智能路由。SQL 注释里的"轮询表"在 Java 实现中未落地为动态轮询。这是"看起来有路由、实际是静态首选"的状态——比本项目（调用方直接指定 channel，`PaymentService.java:144`）只是多了一层可配置映射，称不上智能路由。
+**结论**：Jeepay 有"多通道绑定"的数据模型，但运行时 `getOne(..., false)` **只取第一个启用接口**，并没有按费率/权重/轮询智能路由。SQL 注释里的"轮询表"在 Java 实现中未落地为动态轮询。这是"看起来有路由、实际是静态首选"的状态——比本项目（调用方直接指定 channel：`PaymentService.create` 在 `PaymentService.java:87`，`order.setChannel(request.channel())` 在 `:144`）只是多了一层可配置映射，称不上智能路由。
 
 ---
 
@@ -100,7 +100,7 @@ UNIQUE KEY `Uni_AppId_WayCode` (`app_id`, `if_code`, `way_code`)
 11. packageApiResByPayOrder → 响应（带 appSecret 签名）
 ```
 
-对照本项目：`PaymentService.create`（`PaymentService.java:124, 144`）直接 `channelRegistry.adapter(request.channel())`，**没有 wayCode→通道的映射层**。Jeepay 这层对单商户 APP 支付属于"不需要"，但若未来接多通道竞价/降级，`MchPayPassage` 的数据模型值得参考。
+对照本项目：`PaymentService.create`（`PaymentService.java:87`）在 `resumeOrPrepay`（`:203`）直接 `channelRegistry.adapter(request.channel())`，**没有 wayCode→通道的映射层**。Jeepay 这层对单商户 APP 支付属于"不需要"，但若未来接多通道竞价/降级，`MchPayPassage` 的数据模型值得参考。
 
 ---
 
@@ -131,7 +131,7 @@ return update(updateRecord, new LambdaUpdateWrapper<PayOrder>()
 
 **这是标准 CAS**（带 state 条件的 UPDATE，靠影响行数返回 boolean）。docs/03 A3 说"Jeepay 是 count 后 save、并发抛异常"——那指的是**下单时订单号生成**的竞态（`AbstractPayOrderController:104-106`），**不是回调状态更新**。准确结论应该是：
 
-- 回调状态更新：Jeepay 用 CAS，与本项目 `casPaid`（`PaymentOrderRepository.java:34-51`）同级。
+- 回调状态更新：Jeepay 用 CAS，与本项目 `casPaid`（`PaymentOrderRepository.java:40-48`）同级。
 - 下单订单号：Jeepay 有 count-then-save 竞态（行业通病），本项目用唯一约束 + 幂等返回规避。
 
 ### 4.3 支付宝回调的三重交叉校验（**docs/03 结论已过时**）
@@ -155,11 +155,11 @@ if (!out_trade_no.equals(payOrder.getPayOrderId())
 
 不过两点仍成立：
 - **无原始报文留档**：没有类似本项目 `NotifyEventRecord`（`bodyHash/rawBody/headersJson/verifyResult/processStatus`）的持久化。
-- **无死信机制**：商户通知最大次数后置 FAIL，无独立死信表（本项目有 `DEAD` 状态 + 8 档退避）。
+- **无死信机制**：商户通知最大次数后置 FAIL，无独立死信表（本项目有 `DEAD` 状态 + 配置化退避 + 死信记录）。
 
 ### 4.4 回调幂等的差异
 
-Jeepay 回调幂等**靠 CAS state**（`eq state=ING`）+ 状态判断，没有独立的事件去重表/幂等键。本项目有 `NotifyEventRecord` + `dedupeKey=channel:eventId`（`NotifyService.java:87-108`）作为第一道闸，CAS 是最后一道闸。**本项目防御纵深更深**这个结论仍成立。
+Jeepay 回调幂等**靠 CAS state**（`eq state=ING`）+ 状态判断，没有独立的事件去重表/幂等键。本项目有 `NotifyEventRecord` + `dedupeKey=channel:eventId`（`NotifyService.java:94-123`）作为第一道闸，CAS 是最后一道闸。**本项目防御纵深更深**这个结论仍成立。
 
 ---
 
@@ -178,7 +178,7 @@ if(mchRefundNo 已存在) throw "商户退款单号已存在";
 
 `RefundOrderService` 状态更新同样全用 CAS（`.eq(refundOrderId, ...).eq(state, ...)`），成功后 `payOrderMapper.updateRefundAmountAndCount` 累加退款额。
 
-**结论修正**：docs/03 说 Jeepay"无累计防超退"**已过时**。当前版本有完整的累计防超退（成功退款额汇总 + 在途互斥 + 单号去重），与本项目 `RefundService`（`refundedAmount + 本次 <= paidAmount` 的 CAS 预占，`RefundService.java:68, 128`）属同级实现。这跟 `18` 号里的 payment-gateway（确实无累计防超退）是**两个不同项目**，不能混为一谈。
+**结论修正**：docs/03 说 Jeepay"无累计防超退"**已过时**。当前版本有完整的累计防超退（成功退款额汇总 + 在途互斥 + 单号去重），与本项目 `RefundService`（`refundedAmount + 本次 <= paidAmount` 的 CAS 预占，`RefundService.java:126-140`）属同级实现。这跟 `18` 号里的 payment-gateway（确实无累计防超退）是**两个不同项目**，不能混为一谈。
 
 ---
 
@@ -227,7 +227,7 @@ if(mchRefundNo 已存在) throw "商户退款单号已存在";
 - `PayOrderMchNotifyMQReceiver`：消费→HTTP POST→成功置 SUCCESS；失败按 `currentCount*30` 秒延迟重发（0/30/60/90/120/150s），达上限置 FAIL。
 - MQ 通过 `jeepay-components` 的 `IMQSender` 抽象，可切换 RocketMQ/ActiveMQ/RabbitMQ。
 
-对照本项目：Outbox 事件 + 8 档指数退避（10/30/60/300/900/3600/10800/21600）+ DEAD 死信（`EventService.java:53-101, 153-168`）。**本项目的退避曲线和死信机制更强**；Jeepay 的优势是 MQ 解耦（通知不占业务线程），本项目是进程内事件泵（单实例够用）。
+对照本项目：Outbox 事件 + 配置化固定档位退避 `10,30,60,300,900,3600,10800,21600` 秒（不是指数曲线；`EventService.retry` 在 `EventService.java:168-198`）+ DEAD 死信（`publish`/`doPublish` 在 `:53-117`）。注意一处实现细节：`max-attempts=8` 且 `attempts >= maxAttempts` 即置 DEAD，实际生效的等待档位是前 7 档（第 8 次失败直接进死信，最后一档 21600 秒目前不会用到）。**本项目的退避曲线和死信机制更强**；Jeepay 的优势是 MQ 解耦（通知不占业务线程），本项目是进程内事件泵（单实例够用）。
 
 ---
 
@@ -249,13 +249,13 @@ if(mchRefundNo 已存在) throw "商户退款单号已存在";
 |---|---|---|---|
 | 技术栈 | SB3.3.7 + JDK17 + MySQL + Redis + MQ + Spring Security | SB4.2 + JDK17 + H2 + 无 MQ | 不同档，本项目更轻 |
 | 商户模型 | 多商户 + 服务商 + 多应用 | 单商户自用 | 本项目够用，不借鉴 |
-| 渠道抽象 | 9 接口按动作拆 + 两级 Bean 名路由 | 1 个九方法 SPI | 各有取舍，本项目更收敛 |
+| 渠道抽象 | 9 接口按动作拆 + 两级 Bean 名路由 | 1 个统一 SPI（10 抽象方法 + 1 默认方法） | 各有取舍，本项目更收敛 |
 | 支付路由 | 通道表映射 + 静态首选（取第一个启用） | 调用方直接指定 channel | Jeepay 多一层可配置映射，非智能路由 |
-| 回调验签 | RSA2/证书 + 金额/app_id/订单号三重校验 | RSA2 + 金额/币种/关单校验 + 原始报文留档 + eventId 幂等 | 各有千秋，本项目留档+幂等更深 |
+| 回调验签 | RSA2/证书 + 金额/app_id/订单号三重校验 | RSA2 + app_id/金额/币种/关单校验 + 原始报文留档 + eventId 幂等 | 各有千秋，本项目留档+幂等更深 |
 | 回调状态更新 | CAS（`eq state=ING`） | CAS（`where status in`） | **同级** |
 | 退款防超退 | 累计+在途+单号去重 | CAS 预占（refundedAmount+本次≤paidAmount） | **同级** |
 | 补偿查单 | 60s + 满10min + 分页100 | 15s + 满120s + 全量 | 本项目更快；Jeepay 分页可借鉴 |
-| 商户通知 | MQ + 线性30s×6 + 无死信 | Outbox + 8档指数退避 + DEAD | 本项目退避/死信更强；Jeepay MQ 解耦可取 |
+| 商户通知 | MQ + 线性30s×6 + 无死信 | Outbox + 8 档配置化退避（前 7 档生效）+ DEAD | 本项目退避/死信更强；Jeepay MQ 解耦可取 |
 | 对账 | **无**（商业版才有） | 有（downloadBill→解析→5类差异） | **本项目明确领先** |
 | 分账 | 完整（账号快照+ROUND_FLOOR+四态+补单） | 明确不做（合规取舍） | 二期参考项 |
 | MOCK 渠道 | 无 | 有（三态 + 不静默回落） | 本项目超配 |

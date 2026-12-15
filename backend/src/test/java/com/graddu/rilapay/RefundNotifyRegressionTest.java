@@ -124,6 +124,21 @@ class RefundNotifyRegressionTest {
     }
 
     @Test
+    void secondPartialRefundWhenProcessing_cumulativeAmountAccepted() {
+        // 第 1 笔 SUCCESS 0.05；第 2 笔 PROCESSING 0.05（已含在汇总里），回调携带累计 0.10
+        // → 排除本笔后的已退(5) + 本笔(5) = 10 == 回调累计(10)，应放行并置 SUCCESS。
+        String r1 = "RP" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        String r2 = "RQ" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        refund(r1, 5L, RefundStatus.SUCCESS);
+        refund(r2, 5L, RefundStatus.PROCESSING);
+
+        assertThatCode(() -> refundService.applyRefundNotify(refundNotify(r2, 10L, 10L)))
+                .doesNotThrowAnyException();
+        assertThat(refundRepository.findByOutRefundNo(r2).orElseThrow().getStatus())
+                .isEqualTo(RefundStatus.SUCCESS);
+    }
+
+    @Test
     void mismatchedAmount_stillRejected() {
         // 真正的金额篡改（回调 0.08 既不等于本笔 0.05，也不等于累计 0.10）必须拒绝。
         String r1 = "RC" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);

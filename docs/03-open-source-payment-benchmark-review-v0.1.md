@@ -1,5 +1,7 @@
 # Rilapay 开源支付项目对标评审（v0.1）
 
+> **版本说明（2026-12-16 复核）**：本文是 2026-12-12 的早期评审快照，代码基线为当时的 `e:\rilapay` 工作区。此后仓库已初始化为 git 仓库并持续演进（H2 三态渠道、支付宝沙箱、补偿 15s、熔断阈值 10、Vue 控制台等）。因此：① 文中行号与部分实现描述可能已漂移；② 涉 Jeepay 的若干结论（回调金额校验、累计防超退、回调 CAS）已过时，以 `docs/22-benchmark-jeepay-full.md` §6 的版本差异修正表为准；③ 当前代码-文档一致性以 `docs/13`–`22` 为准。
+
 ## 0. 文档信息
 
 | 项 | 内容 |
@@ -84,7 +86,7 @@
 
 | # | 我方资产 | 对标结论 |
 | --- | --- | --- |
-| A1 | `PaymentChannelAdapter` 九方法 SPI，方法签名只出现统一模型，不暴露任何渠道 DTO（`backend/src/main/java/com/graddu/rilapay/channel/PaymentChannelAdapter.java:27-53`） | 与 Hyperswitch 的 per-flow trait、Medusa 的 `AbstractPaymentProvider` 属**同级抽象**；比 Jeepay「按动作拆成 9 个接口」更收敛（据源码检索）。对应 `01 §2.5.8` 已兑现 |
+| A1 | `PaymentChannelAdapter` 统一 SPI（10 个抽象方法 + 1 个默认方法 `defaultAppId`），方法签名只出现统一模型，不暴露任何渠道 DTO（`backend/src/main/java/com/graddu/rilapay/channel/PaymentChannelAdapter.java`） | 与 Hyperswitch 的 per-flow trait、Medusa 的 `AbstractPaymentProvider` 属**同级抽象**；比 Jeepay「按动作拆成 9 个接口」更收敛（据源码检索）。对应 `01 §2.5.8` 已兑现 |
 | A2 | 金额统一 `long` 存「分」（`domain/entity/PaymentOrder.java:52-59`），元↔分转换只在适配层用 `BigDecimal` 做（`channel/alipay/AlipayAdapter.java:428` 分→元 `BigDecimal.valueOf(cents,2).toPlainString()`；`:435` 元→分 `movePointRight(2).longValueExact()`） | 与 Jeepay（`Long` 分）方向一致，比 pay-java/IJPay（金额随渠道、含元字符串）严格。对应 `01 §2.6` 末段「元→分只用 BigDecimal」已兑现 |
 | A3 | 状态迁移用 **CAS UPDATE** 实现：`casPaid`/`casClosed` 带 `where p.status in :from`，以影响行数判定（`domain/repository/PaymentOrderRepository.java:34-51`；调用点 `domain/service/PaymentService.java:267, 279, 319`） | **强于 Jeepay**（Jeepay 是 `count` 后 `save`，并发下抛「商户订单已存在」而非幂等返回，据源码检索）。对应 `01 §2.8`「影响行数为 0 即已处理」已兑现 |
 | A4 | 事件 Outbox + 8 档退避 + 死信：`EventService.publish` 同事务写 `outbox_event`（`:53-101`），`retry` 达 `max-attempts` 置 `DEAD`（`:153-168`），退避曲线 `10,30,60,300,900,3600,10800,21600`（`src/main/resources/application.yml:64-65`） | 形态与 Hyperswitch 的 `pt_mapping_outgoing_webhooks` + `RETRIES_EXCEEDED` 一致，比 Jeepay（6 次、30s 线性、无死信）强（据源码检索） |
@@ -457,7 +459,7 @@ P1-3（对账差异闭环写接口）、P1-8（分布式互斥）、P1-9（事�
 
 ## 9. 一句话结论
 
-1. **架构方向是对的**：九方法 SPI + 统一金额单位 + CAS 状态迁移 + Outbox 事件 + 5 类对账差异，这五项与 Hyperswitch / Sylius / Kill Bill 的公开设计同源，且在对账与能力查询上**领先于中国阵营唯一可对标的 Jeepay**（Jeepay 开源版无对账、无 mock、幂等有竞态）。
+1. **架构方向是对的**：统一 SPI（10 个抽象方法 + 1 个默认方法）+ 统一金额单位 + CAS 状态迁移 + Outbox 事件 + 5 类对账差异，这五项与 Hyperswitch / Sylius / Kill Bill 的公开设计同源，且在对账与能力查询上**领先于中国阵营唯一可对标的 Jeepay**（Jeepay 开源版无对账、无 mock，早期认为的幂等竞态已由 `docs/22` 修正）。
 2. **真正的差距不在「功能少」，而在「承诺没兑现」**：`01 §2.5.7` 的限流/熔断/降级、`01 §2.5.8` 的契约测试与 `mapError`、`01 §2.7` 的先应答后处理、`01 §2.8` 的重复提交返回同一单、`01 §2.9` 的差异闭环——这五条文档都写了，代码都没做或只做了一半。
 3. **三个 P0 都是并发/重试类缺陷，且都能用一个契约测试拦住**：回调重投被幂等短路（退款永久卡 `PROCESSING`）、下单并发撞唯一键返 500、退款并发超退。优先级高于任何新功能（含 `pay_attempt`、路由、指标）。
 

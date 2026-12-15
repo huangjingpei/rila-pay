@@ -21,7 +21,7 @@ public class CompensationJob {
         this.paymentService = paymentService;
     }
 
-    @Scheduled(initialDelayString = "20000", fixedDelayString = "${rilapay.compensation.scan-interval-ms:60000}")
+    @Scheduled(initialDelayString = "20000", fixedDelayString = "${rilapay.compensation.scan-interval-ms:15000}")
     public void scan() {
         if (!properties.getCompensation().isEnabled()) {
             return;

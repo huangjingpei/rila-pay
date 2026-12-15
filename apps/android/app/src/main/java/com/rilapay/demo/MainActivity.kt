@@ -300,7 +300,7 @@ class MainActivity : AppCompatActivity() {
                     showStatus("需用沙箱版钱包", "#D83931")
                     tvDetail.text = "正式版支付宝无法支付沙箱订单（会报访问超时）。\n" +
                         "请到支付宝开放平台 → 沙箱环境 → 沙箱工具 → 支付宝客户端沙箱版，扫码下载安装；\n" +
-                        "卸载正式版（同包名会冲突），用沙箱买家账号登录后重试。\n" +
+                        "沙箱版包名不同，可与正式版共存（无需卸载）；用沙箱买家账号登录后重试。\n" +
                         "当前订单 ${payment.outTradeNo} 仍为 PAYING，可「重新查询」。"
                 }
                 .setNegativeButton("取消", null)

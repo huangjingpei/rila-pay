@@ -22,7 +22,7 @@
 
 | 能力维度 | 本项目 Rilapay | payment-gateway | DaxPay | 判定 |
 |---|---|---|---|---|
-| 渠道抽象 | `ChannelAdapter` + 能力探测（三态） | `PaymentChannelHandler` SPI 注册表 | 策略工厂 + 通道子应用 | 我们够用；SPI 清单可参考 |
+| 渠道抽象 | `PaymentChannelAdapter`（10 抽象方法 + 1 默认方法）+ 能力探测（三态） | `PaymentChannelHandler` SPI 注册表 | 策略工厂 + 通道子应用 | 我们够用；SPI 清单可参考 |
 | 回调验签 | ✅ RSA2 + 来源白名单 | ✅ RSA2 | ✅ RSA/RSA2 + 双向 | 对等 |
 | **回调金额/币种校验** | ✅ `AMOUNT_MISMATCH`/`CURRENCY_MISMATCH` | ❌ 无 | ✅（未逐行核） | **我们领先** |
 | **退款回调处理** | ✅ `applyRefundNotify` + 累计口径兼容 | ❌ 完全缺失 | ✅ 独立 refundSync | **我们领先** |
@@ -52,8 +52,12 @@
 
 **改进 2：把回调应答格式收归渠道适配器**
 - **来源**：第 1 步 payment-gateway 的 `buildNotifyResponse` 设计。
-- **现状**：本项目在 `NotifyApiController` 集中返回应答；支付宝 `success`、微信 `{"errcode":0}` 的判断分散在控制器。
-- **改法**：给 `ChannelAdapter` 加 `notifySuccessBody()/notifyFailBody()` 默认方法，控制器按渠道取。渠道增多时收益才显现——**当前只有一个真实渠道，优先级低**。
+- **现状**：本项目在 `NotifyApiController` 集中返回应答；支付宝 `success`、微信 `{"code":"SUCCESS","message":"成功"}` 的应答格式由控制器按渠道方法直接返回。
+- **改法**：给 `PaymentChannelAdapter` 加 `notifySuccessBody()/notifyFailBody()` 默认方法，控制器按渠道取。渠道增多时收益才显现——**当前只有一个真实渠道，优先级低**。
+
+**改进 2b：状态机合法迁移导出图 + 回归校验（来自第 4 步 Kill Bill，`docs/21 §4.1`）**
+- **做什么**：加一个测试/工具，把 `PaymentStatus`/`RefundStatus` 各 `casXxx` 里合法的 `from → to` 迁移导出为 Mermaid/DOT 图作为 golden file；状态机迁移改动时图随之变化，便于 review。
+- **不改业务代码**，只新增测试/工具类。
 
 **改进 3：SPI 注册表（远期，不做）**
 - 第 1 步的 `PaymentChannelRouter` 和第 2 步的策略工厂都指向"渠道可插拔"。但本项目是单商户自用、渠道固定（支付宝实/微信 MOCK），做注册表属于过度设计。**明确记为"若未来产品化为多商户平台再考虑"，现在不做。**
@@ -74,8 +78,8 @@
 
 三步对照里，以下 6 项是**我们领先于参照对象**的资产，后续任何重构都**不得退化**：
 
-1. 回调金额校验（`PaymentService.java:389-397`）
-2. 回调币种校验（`PaymentService.java:436-442`）
+1. 回调金额校验（`PaymentService.java:447-458`；查单路径 `:388-398`）
+2. 回调币种校验（`PaymentService.java:432-446`）
 3. 退款累计防超退 CAS 预占（`RefundService.java:133-140`）
 4. 退款回调 `send_back_fee` 本笔优先 / `refund_fee` 累计兼容（P0 修复）
 5. 支付 + 退款双补偿查单 Job（15s 间隔）

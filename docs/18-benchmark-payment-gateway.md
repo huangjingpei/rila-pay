@@ -74,7 +74,7 @@ public PaymentChannelRouter(List<PaymentChannelHandler> handlers) {
 
 **为什么优雅**：新增一个渠道 = 写一个 `implements PaymentChannelHandler` 的 `@Component`，在 `supportedChannels()` 里声明渠道码，**零改动核心服务**。这与 `docs/03` §B3 里 Jeepay 的「按 Bean 名约定取处理器」是同一思想的两种实现。
 
-**对照本项目**：我们用 `ChannelCapability` + `AlipayAdapter`/`WechatPayAdapter` 实现 `ChannelAdapter` 接口，能力查询驱动客户端环境切换（`SANDBOX/REAL`）。本项目的接口方法更贴合支付语义（含 `mode()` 返回渠道三态），但**没有一个统一的 `supportedChannels()` 注册表**——渠道是靠配置和能力探测决定的。这个差异源于定位：本项目是**单商户自用**（渠道固定），它的 SPI 是**多通道平台**（渠道可插拔）。**结论：它的方法清单（尤其 `buildNotifyResponse` 收归到渠道内）值得借鉴，注册表机制对当前项目非必需。**
+**对照本项目**：我们用 `ChannelCapability` + `AlipayAdapter`/`WechatPayAdapter` 实现 `PaymentChannelAdapter` 接口（10 个抽象方法 + 1 个默认方法 `defaultAppId`），能力查询驱动客户端环境切换（`SANDBOX/REAL`）。本项目的接口方法更贴合支付语义（含 `mode()` 返回渠道三态），但**没有一个统一的 `supportedChannels()` 注册表**——渠道是靠配置和能力探测决定的。这个差异源于定位：本项目是**单商户自用**（渠道固定），它的 SPI 是**多通道平台**（渠道可插拔）。**结论：它的方法清单（尤其 `buildNotifyResponse` 收归到渠道内）值得借鉴，注册表机制对当前项目非必需。**
 
 ### 2.2 幂等与并发控制 —— 双保险（Redisson 锁 + 乐观锁）
 
@@ -95,8 +95,8 @@ public PaymentChannelRouter(List<PaymentChannelHandler> handlers) {
 
 | 校验项 | payment-gateway | 本项目 | 影响 |
 |---|---|---|---|
-| **回调金额校验** | ❌ `parseNotify` 里解析了 `paidAmount`，`handlePayNotify` 直接写入，**从不与订单 amount 比对** | ✅ `applyPaymentNotify` 比对金额，不符则 `AMOUNT_MISMATCH` 告警 + 拒绝置 PAID（PaymentService `:389-397`） | 它可能被伪造/错配金额的回调把订单标成已付 |
-| **币种校验** | ❌ 无 | ✅ `CURRENCY_MISMATCH` 校验（`:436-442`） | 它不防币种错配 |
+| **回调金额校验** | ❌ `parseNotify` 里解析了 `paidAmount`，`handlePayNotify` 直接写入，**从不与订单 amount 比对** | ✅ `applyPaymentNotify` 比对金额，不符则 `AMOUNT_MISMATCH` 告警 + 拒绝置 PAID（`PaymentService.java:447-458`；查单路径同规则在 `applyQueryResult` `:388-398`） | 它可能被伪造/错配金额的回调把订单标成已付 |
+| **币种校验** | ❌ 无 | ✅ `CURRENCY_MISMATCH` 校验（`PaymentService.java:432-446`） | 它不防币种错配 |
 | **退款回调独立处理** | ⚠️ `PayNotifyResult` 有 `refundNotify/refundAmount` 字段，但 `handlePayNotify` **只处理支付状态，完全没有退款回调分支**；退款单状态永不从 `PROCESSING` 更新为 `SUCCESS` | ✅ `applyRefundNotify` 完整处理，含 `send_back_fee` 本笔优先 / `refund_fee` 累计兼容、SUCCESS 幂等短路 | **它的退款会永久卡在处理中**——这正是 `docs/03` §P0-1 指出的同类问题 |
 | **补偿查单兜底** | ❌ 无定时任务（README TODO 明确列为未完成） | ✅ `CompensationJob` 每 15s 扫超时 PAYING 单查单纠正 + `RefundCompensationJob` 对称处理退款 | 它的回调一旦不到，订单永远卡 PAYING |
 

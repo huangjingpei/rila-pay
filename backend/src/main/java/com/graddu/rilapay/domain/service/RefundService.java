@@ -282,6 +282,10 @@ public class RefundService {
             if (notify.refundAmount() > 0 && notify.refundAmount() != refund.getRefundAmount()) {
                 long settled = refundRepository.sumRefundAmount(refund.getOutTradeNo(),
                         EnumSet.of(RefundStatus.PROCESSING, RefundStatus.SUCCESS));
+                // 当前退款单若已是 PROCESSING，汇总里已包含本笔，不能重复相加
+                if (refund.getStatus() == RefundStatus.PROCESSING) {
+                    settled = Math.max(0L, settled - refund.getRefundAmount());
+                }
                 long cumulativeWithThis = settled + refund.getRefundAmount();
                 if (notify.refundAmount() != cumulativeWithThis || settled <= 0) {
                     alertService.alert("REFUND_AMOUNT_MISMATCH", AlertService.CRITICAL, refund.getOutTradeNo(),
