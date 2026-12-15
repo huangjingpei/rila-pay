@@ -208,7 +208,8 @@ class MainActivity : AppCompatActivity() {
         appendLog("P1 OK status=${payment.status} nextAction=${payment.nextAction}")
         appendLog("channelParams=${payment.channelParams}")
         tvDetail.text = detailText(payment, null)
-        showStatus("已下单，正在打开支付宝收银台…", "#E37318")
+        val openingHint = if (payment.channel == AppConfig.CHANNEL_WECHAT) "正在打开微信收银台…" else "正在打开支付宝收银台…"
+        showStatus("已下单，$openingHint", "#E37318")
 
         when (payment.channel) {
             AppConfig.CHANNEL_WECHAT -> launchWechat(payment)
@@ -241,8 +242,19 @@ class MainActivity : AppCompatActivity() {
         req.timeStamp = params.optString("timeStamp")
         req.sign = params.optString("sign")
 
+        val missing = listOf("partnerId" to req.partnerId, "prepayId" to req.prepayId, "package" to req.packageValue,
+            "nonceStr" to req.nonceStr, "timeStamp" to req.timeStamp, "sign" to req.sign)
+            .filter { it.second.isBlank() }
+            .map { it.first }
+        if (missing.isNotEmpty()) {
+            appendLog("微信下单参数缺失：$missing，无法拉起收银台")
+            showStatus("微信支付参数缺失", "#D83931")
+            startPolling()
+            return
+        }
+
         val sent = api.sendReq(req)
-        appendLog("微信 sendReq=$sent（Stub 参数为占位值，真机拉起会失败，属预期）")
+        appendLog("微信 sendReq=$sent")
         if (!sent) {
             showStatus("拉起微信失败", "#D83931")
             appendLog("排查：包名/应用签名与开放平台移动应用不一致、AppID 未绑定商户号、未开通 APP 支付")
