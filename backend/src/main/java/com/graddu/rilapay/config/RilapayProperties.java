@@ -57,6 +57,13 @@ public class RilapayProperties {
         private java.util.List<String> notifyIpWhitelist = new java.util.ArrayList<>();
         private String eventSecret = "dev-event-secret-change-me";
         private String eventKeyId = "k1";
+        /**
+         * 生产加固开关（fail-fast）：默认 false，只告警不阻塞启动。
+         * 设为 true 且 {@code rilapay.channel-mode=real} 时，若存在危险配置（默认事件密钥 /
+         * 回调白名单为空 / 请求验签关闭）或任一渠道未处于 REAL 模式（MOCK/SANDBOX），
+         * 启动自检抛异常拒绝启动。
+         */
+        private boolean productionHardening = false;
     }
 
     @Getter

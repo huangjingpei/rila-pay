@@ -65,6 +65,9 @@ rilapay:
     # 事件推送签名密钥（HMAC-SHA256），生产必须替换
     event-secret: ${RILAPAY_EVENT_SECRET:dev-event-secret-change-me}
     event-key-id: ${RILAPAY_EVENT_KEY_ID:k1}
+    # 生产加固（fail-fast）：默认 false 只告警不阻塞启动；设为 true 且 channel-mode=real 时，
+    # 若存在危险配置（默认事件密钥 / 回调白名单为空 / 请求验签关闭）或渠道未全部为 REAL，启动失败拒绝运行
+    production-hardening: ${RILAPAY_PRODUCTION_HARDENING:false}
 
   # 限流与风险告警（02 §2.0 的单用户 5 QPS / 单 IP 30 QPS）
   limit:

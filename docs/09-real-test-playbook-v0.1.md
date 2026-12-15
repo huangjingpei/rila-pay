@@ -258,7 +258,7 @@ curl.exe -s -o - -w "`nHTTP=%{http_code}`n" -X POST http://127.0.0.1:8080/v1/not
 | 5 | `GET /v1/statements/{today}?channel=WECHAT` | 返回 `fileUrl`、`urlExpireAt`（1 小时后）、`checksum`、`recordCount`、`totalAmount` |
 | 6 | `GET /v1/statements/{today}/download?channel=WECHAT` | 下载 CSV：微信格式含汇总行；支付宝格式含 `#` 注释行 |
 
-注意：`RILAPAY_COMPENSATION_ENABLED` 默认 `true`，补偿任务在启动 20s 后每 60s 扫描，会把"渠道已支付但本地 PAYING 且已超 `paying-timeout-seconds=120`"的订单主动查成 `PAID`。因此：
+注意：`RILAPAY_COMPENSATION_ENABLED` 默认 `true`，补偿任务在启动 20s 后每 15s 扫描，会把"渠道已支付但本地 PAYING 且已超 `paying-timeout-seconds=120`"的订单主动查成 `PAID`。因此：
 
 - 要**观察对账差异**：先关闭补偿，或在对账前尽快完成步骤 3（本地仍 `PAYING` 时对账）。
 - 要**观察补偿纠单**：保持补偿开启，等待 20~140s，日志出现 `补偿查单纠正状态 ... -> PAID`，且补发 `payment.succeeded`。

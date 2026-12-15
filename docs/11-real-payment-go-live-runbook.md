@@ -310,6 +310,8 @@ curl.exe -s -X POST http://127.0.0.1:8080/v1/refunds ^
 | `RILAPAY_CHANNEL_MODE` | `auto` | `real`（配置缺失时立刻 ERROR 暴露，而不是静默回落） |
 | `spring.datasource`（H2 文件库） | `./data/rilapay` | 真实收款建议换 MySQL，并做定时备份 |
 
+改完以上 5 项后，建议把 `RILAPAY_PRODUCTION_HARDENING=true` 打开：在 `RILAPAY_CHANNEL_MODE=real` 下，只要事件密钥仍为默认值、回调白名单为空、请求验签关闭，或任一渠道实际为 `SANDBOX`/`MOCK`，服务启动即失败并列出全部违规项（不会带病运行）。未配齐时可先保持 `false`（只告警不阻塞）。
+
 ---
 
 ## 9. 本轮已修的代码缺陷（对应"为什么之前跑不通"）

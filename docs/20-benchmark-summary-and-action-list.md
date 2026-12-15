@@ -31,7 +31,7 @@
 | 熔断/网关错误分类 | ✅ `GATEWAY_TRANSIENT` + 熔断阈值 | ❌ 无 | 通道子应用隔离故障域 | **我们领先** |
 | 幂等 | ✅ Idempotency-Key + CAS + Outbox | ✅ Redisson 锁 + 乐观锁 + 唯一索引 | ✅ 切面的 nonce 防重放 | 对等（手段不同） |
 | 对账 | ✅ `ReconDailyJob` + Vue 对账页 | ❌ TODO 未做 | ✅ 对账模块（重） | 我们够用 |
-| **启动期危险配置校验** | ⚠️ `SecurityStartupCheck` **只告警不阻塞** | ❌ 无 | ✅ **fail-fast 拒绝启动** | **我们要补（唯一明确差距）** |
+| **启动期危险配置校验** | ✅ `SecurityStartupCheck`：默认只告警；打开新增 `production-hardening` 开关后 fail-fast 拒绝启动 | ❌ 无 | ✅ **fail-fast 拒绝启动** | 差距已补齐（开关默认关，按需开启） |
 | 部署形态 | 单 JAR + H2 + Nginx | 单应用 + MySQL/Redis | 5+ 应用 + PG/MQ | 单体够用，不追平 |
 | 前端 | Vue3 运营控制台 | 无（纯 API） | 双端 + H5 | 我们领先 |
 
@@ -41,12 +41,18 @@
 
 ### ✅ 建议做（P1，小而关键）
 
-**改进 1：给启动自检加一个 fail-fast 开关**
+**改进 1：给启动自检加一个 fail-fast 开关（✅ 已落地，2026-12-16）**
 - **来源**：第 2 步 DaxPay 的 `DeploymentModeEnforcer`。
-- **现状**：`config/SecurityStartupCheck.java:35-68` 已经检查了 IP 白名单、默认 `event-secret`、验签开关、沙箱状态，但 `只告警不阻塞`（类注释明确写了）。
-- **改法**：新增配置 `rilapay.security.production-hardening: false`（默认关，不影响现有交付环境）。开启时，在 `channel-mode=real` 且上述任一项为危险值（默认密钥/白名单空/验签关）时抛异常拒绝启动。复用现有 `check()` 逻辑，只把 `alertOnce` 在硬开关下升级为 `throw`。
-- **收益**：杜绝"生产环境忘了关沙箱 / 忘了换密钥却静默运行"——这正是我们排查过的 `50002`、访问超时等一大类问题的上游根因。
-- **成本**：约 30 行代码 + 3 个测试，不引入新依赖。
+- **原状**：`config/SecurityStartupCheck.java` 检查了 IP 白名单、默认 `event-secret`、验签开关、沙箱状态，但只告警不阻塞。
+- **实际落地**：
+  - 新增配置 `rilapay.security.production-hardening`（环境变量 `RILAPAY_PRODUCTION_HARDENING`，默认 `false`）。`false` 时行为与原来完全一致：只写 `alert_record` + 日志。
+  - 设为 `true` 且 `rilapay.channel-mode=real` 时，启动自检先写完告警，再**收集全部违规项一次性抛出 `IllegalStateException` 拒绝启动**（不会修一项重启才发现下一项）。触发项共 4 类：
+    1. 回调来源 IP 白名单为空；
+    2. 事件推送仍用默认密钥 `dev-event-secret-change-me`；
+    3. 调用方请求验签 `api-signature-enabled=false`；
+    4. 任一渠道实际模式不是 `REAL`（`SANDBOX`/`MOCK`，覆盖「忘了关沙箱」与「配置缺失回落 mock」）。
+  - `production-hardening=true` 但 `channel-mode` 不是 `real` 时不做 fail-fast，只打一条 WARN 说明开关不生效；`auto`/`mock` 环境不会被误伤。
+- **测试**：`SecurityStartupCheckTest` 新增 5 个用例（默认关不阻断、真实模式收集全部 3 项安全违规、非 REAL 渠道被拒、auto 模式只告警、安全配置 + 全 REAL 放行）；后端测试 49 项全绿。
 
 ### 🔵 建议做（P2，锦上添花，可选）
 
@@ -91,14 +97,13 @@
 
 ## 5. 三步总结论
 
-**方向判断**：抬头看完三个方向，结论是**当前项目走在对的路上，不需要大改**。它不是一个"缺功能的半成品"，而是一个"在单商户赛道上工程完整度很高、只差一个生产防护开关"的系统。
+**方向判断**：抬头看完三个方向，结论是**当前项目走在对的路上，不需要大改**。它原本是一个"在单商户赛道上工程完整度很高、只差一个生产防护开关"的系统。
 
-**唯一明确动作**：落地改进 1（fail-fast 开关）。这是三步精读里**唯一一个"别人有我们没有、且小而关键"**的点，其余都是"我们没有但也不需要"或"我们已经有且做得更好"。
+**唯一明确动作**：落地改进 1（fail-fast 开关），已于 2026-12-16 完成并提交（默认关，不影响现有环境）。其余改进项均为 P2 可选或明确不做，未改代码。
 
-**下一步选项**（等你拍板，不自动执行）：
-- A. 现在就落地改进 1（改 `SecurityStartupCheck` + 加配置 + 补测试 + 跑套件 + 部署），全程照旧每步存档；
-- B. 先只把清单归档（本文），代码不动，待你安排；
-- C. 继续精读第 4 个对象（如 Jeepay 的渠道注册机制，或 Kill Bill 的状态机外置）。
+**后续可选**（等你拍板，不自动执行）：
+- A. 上线真实收款前把 `RILAPAY_PRODUCTION_HARDENING=true` 打开，配齐三项安全配置并确认所有渠道为 `REAL`，验证启动拒绝/放行行为；
+- B. 继续做 P2 可选项（如回调应答收归适配器、状态机迁移图、补偿查单分页）。
 
 ---
 

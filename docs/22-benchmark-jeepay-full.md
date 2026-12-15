@@ -276,7 +276,7 @@ if(mchRefundNo 已存在) throw "商户退款单号已存在";
 | 二期评估 | 若做分账，参考 `t_pay_order_division_record` 的账号快照 + ROUND_FLOOR + 四态 | §7.2，对应 docs/03 P2-10 |
 | 明确不做 | 多商户/服务商/MQ/Redis/分账 — 单商户过度设计 | §1、§9 |
 
-结合 `20`/`21` 两号文档，跨四个标杆（payment-gateway、DaxPay、Kill Bill、Jeepay）的**唯一必做项仍是 fail-fast 开关**（`SecurityStartupCheck` 加 `production-hardening`），其余均为 P2 可选或明确不做。这个结论经过四轮精读验证，稳定。
+结合 `20`/`21` 两号文档，跨四个标杆（payment-gateway、DaxPay、Kill Bill、Jeepay）的**唯一必做项曾是 fail-fast 开关**（`SecurityStartupCheck` 加 `production-hardening`，已于 2026-12-16 落地，默认关、`channel-mode=real` 时生效），其余均为 P2 可选或明确不做。这个结论经过四轮精读验证，稳定。
 
 ---
 

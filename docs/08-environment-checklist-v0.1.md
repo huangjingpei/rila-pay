@@ -107,9 +107,10 @@ WARN  存在 MOCK 渠道：不会产生真实资金。补齐商户参数后重�
 | `RILAPAY_CLIENT_PUBLIC_KEY_PATH` | 空 | 同上 | 调用方公钥文件路径 | `E:\rilapay\backend\keys\client-public.pem` | 未设置 |
 | `RILAPAY_EVENT_SECRET` | `dev-event-secret-change-me` | 上线必改 | 事件推送 HMAC-SHA256 密钥；内置接收端 `/demo/event-sink` 用同一密钥验签 | `whsec_9f3a7c21...`（≥32 字节随机） | 使用默认值（**上线前必须替换**） |
 | `RILAPAY_EVENT_KEY_ID` | `k1` | 否 | 密钥版本，随 `X-Event-Key-Id` 下发，用于轮换 | `k2` | 未设置（k1） |
+| `RILAPAY_PRODUCTION_HARDENING` | `false` | 真实收款建议开 | 生产加固 fail-fast。`false` 只告警；`true` 且 `RILAPAY_CHANNEL_MODE=real` 时，若事件密钥仍为默认值 / 回调白名单为空 / 请求验签关闭 / 任一渠道实际不是 `REAL`（SANDBOX 或 MOCK），启动自检抛异常拒绝启动；`auto`/`mock` 模式只打 WARN 不生效 | `true` | 未设置（false，仅告警） |
 | `RILAPAY_EVENT_PUSH_URL` | 空 | 生产必填 | 业务方事件接收地址。为空时投递到内置 `/demo/event-sink` | `https://biz.example.com/pay/events` | 未设置（走内置接收端） |
 | `RILAPAY_COMPENSATION_ENABLED` | `true` | 否 | 查单补偿 + 超时关单任务开关 | `true` | 未设置（开启） |
-| `RILAPAY_COMPENSATION_INTERVAL_MS` | `60000` | 否 | 补偿扫描间隔；`paying-timeout-seconds` 默认 120s（写在 yml，未暴露环境变量） | `30000` | 未设置 |
+| `RILAPAY_COMPENSATION_INTERVAL_MS` | `15000` | 否 | 补偿扫描间隔（毫秒）；`paying-timeout-seconds` 默认 120s（写在 yml，未暴露环境变量） | `30000` | 未设置 |
 | `RILAPAY_NOTIFY_IP_WHITELIST` | 空 | 上线必填 | 回调来源 IP 白名单，逗号分隔，支持精确 IP 与 CIDR。**留空不拦截，但启动与首次回调都会写告警 `NOTIFY_IP_WHITELIST_MISSING`**（不是静默放行） | `203.0.113.10,198.51.100.0/24` | 未设置（已告警） |
 | `RILAPAY_LIMIT_ENABLED`<br>`RILAPAY_LIMIT_IP_QPS`<br>`RILAPAY_LIMIT_USER_QPS` | `true`<br>`30`<br>`5` | 否 | 限流开关与阈值（单 IP / 单调用方 QPS，对应 02 §2.0）；超限返回 HTTP 429 + `40003` + `Retry-After` | `true`/`30`/`5` | 默认值 |
 | `RILAPAY_LARGE_AMOUNT_THRESHOLD` | `1000000` | 否 | 单笔下大额告警阈值（分），**只告警不拦截**；同一 IP 短时多笔由 `rilapay.limit.burst-*` 控制 | `500000` | 默认值 |
