@@ -6,6 +6,13 @@
 沙箱与生产的差别只有三样：网关地址、APPID、支付宝公钥。接口路径、签名算法、回调机制完全相同，
 所以沙箱里验证过的调用链，切生产时只需换配置，代码零改动。
 
+> **支付宝沙箱文档导航**（按阅读顺序）
+> - 本文（13）：**总览与排障实录**——为什么先沙箱、三件套怎么拿、踩过的坑与切生产清单。
+> - `15-alipay-sandbox-preparation.md`：**准备工作清单**——逐项列出要准备的资料、密钥、账号、配置项，附开跑自检表。
+> - `16-alipay-payment-refund-sequence.md`：**支付/退款时序**——多角色时序图、逐参数说明、异步/并行机制。
+> - `17-alipay-keys-signing.md`：**密钥机制**——三把密钥如何驱动签名与验签（可整篇贴用）。
+> 一份讲「怎么做与踩坑」，后三份讲「准备什么、怎么流转、密钥原理」，按需查阅。
+
 ---
 
 ## 一、代码侧已支持（不用你改）
@@ -59,12 +66,14 @@ alipay_trade_query_response: {"code":"40002","sub_code":"isv.invalid-app-id"}   
 手机上要**用这个买家账号登录「支付宝客户端沙箱版」**才能付沙箱单（官方明确：沙箱账号只能登录沙箱版客户端，
 用正式版支付宝会提示「账户不存在」）：
 
-1. 开放平台控制台 → 开发工具推荐 → **沙箱 → 沙箱工具 → 支付宝客户端沙箱版**，用手机扫码下载安装
-   （与正式版同包名 `com.eg.android.AlipayGphone`，若签名冲突需先卸载正式版支付宝）。
+1. 开放平台控制台 → 开发工具推荐 → **沙箱 → 沙箱工具 → 支付宝客户端沙箱版**，用手机扫码下载安装。
+   实测包名 `com.eg.android.AlipayGphoneRC`，**可与正式版共存**；装前用
+   `aapt dump badging xxx.apk | grep package` 看一眼包名即可确认。
 2. 打开沙箱版（图标带「沙箱版」字样）→ 账号密码登录：`xxx@sandbox.com` + 沙箱登录密码 → 支付密码同页面。
-3. 客户端已配套：`AppConfig.ALIPAY_SANDBOX = true` 时 `MainActivity.onCreate` 会调用
-   `EnvUtils.setEnv(EnvUtils.EnvEnum.SANDBOX)`——官方要求 APP 支付沙箱测试必须在客户端切 SDK 环境，
-   否则 PayTask 按正式环境校验，沙箱单直接失败。切生产时把它改成 `false`，与后端 `ALIPAY_SANDBOX` 同步。
+3. 客户端 SDK 环境**无需手改**：`MainActivity` 按服务端 `/v1/capabilities` 返回的支付宝 `mode`
+   自动调用 `EnvUtils.setEnv(SANDBOX/ONLINE)`；启动时先用 `AppConfig.ALIPAY_SANDBOX_FALLBACK` 兜底，
+   能力查询回来后再按真实 mode 校准。官方要求 APP 支付沙箱测试必须在客户端切 SDK 环境，
+   这一步已自动化。详见本节末「切生产」说明。
 
 **用你自己的真实支付宝账号去付沙箱单，一定失败**——这是沙箱验证最常见的"卡住"原因。
 
@@ -225,7 +234,8 @@ cd /e/rilapay && bash backend/scripts/verify-paid-chain.sh        # 默认 18099
 
 **解决（唯一路径）**，需要你在开放平台控制台操作，我无法代劳（APK 与账号只在你的控制台）：
 1. 打开 `https://open.alipay.com/develop/sandbox/app` → 左侧 **沙箱工具 → 支付宝客户端沙箱版** → 手机扫码下载安装；
-   - 若提示签名冲突，先卸载现在的正式版（沙箱版与正式版**同包名** `com.eg.android.AlipayGphone`，不能共存）；
+   - 实测包名 `com.eg.android.AlipayGphoneRC`，与正式版（`com.eg.android.AlipayGphone`）**不同，可共存**，无需卸载正式版；
+     装前用 `aapt dump badging xxx.apk` 核对包名——若下载到的是同包名版本，才需先卸载正式版；
    - 沙箱版图标带「沙箱版」三字，版本应 ≥ 10.3.90.8030。
 2. 同页面 **沙箱账号** 取 **买家账号 / 登录密码 / 支付密码**，用账号+密码登录沙箱版（沙箱版只支持账密登录）；
 3. 再次点「用支付宝支付」，沙箱版钱包里确认 0.10 元。
@@ -264,6 +274,6 @@ cd /e/rilapay && bash backend/scripts/verify-paid-chain.sh        # 默认 18099
 修复后网关抖动不再踢熔断；若仍频繁 50002，说明渠道确有持续故障，应看日志里的
 真实 `channelCode` 而非熔断表象。
 
-> 补充实测：本次下载的支付宝客户端沙箱版包名是 `com.eg.android.AlipayGphoneRC`
-> （与正式版 `com.eg.android.AlipayGphone` 不同），**可与正式版共存**；第八节「同包名不能共存」
-> 是开放平台通用说明，以实际 APK 为准——装之前先用 `aapt dump badging` 看包名。
+> 包名口径已统一到第二节与第八节：本次下载的沙箱版包名是 `com.eg.android.AlipayGphoneRC`，
+> 与正式版不同、可共存。开放平台通用文档说「同包名不能共存」是旧口径，以实际 APK 为准，
+> 装前先用 `aapt dump badging` 看包名。

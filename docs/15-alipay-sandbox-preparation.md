@@ -2,7 +2,7 @@
 
 > 适用：Rilapay 项目 `ChannelMode.SANDBOX` 支付宝沙箱联调。
 > 目标：在不产生真实资金的前提下，把「下单 → 支付 → 异步回调 → PAID → 退款 → 资金明细」全链路跑通。
-> 关联文档：`12-alipay-app-pay-android.md`（APP 接入）、`13-alipay-sandbox-before-prod.md`（沙箱坑与上线前必读）、`16-alipay-payment-refund-sequence.md`（支付/退款时序图）。
+> 关联文档：`12-alipay-app-pay-android.md`（APP 接入）、`13-alipay-sandbox-before-prod.md`（沙箱坑与上线前必读）、`16-alipay-payment-refund-sequence.md`（支付/退款时序图）、`17-alipay-keys-signing.md`（密钥机制；本文第 2 节讲生成，那份讲运行时原理）。
 
 ---
 

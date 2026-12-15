@@ -2,7 +2,7 @@
 
 > 目标：把「谁在什么时刻、向谁发了什么请求、带了哪些参数、各自做了什么、异步和并行怎么收敛」讲到可落地。
 > 环境：支付宝沙箱（`ALIPAY_SANDBOX=true`），APP 支付场景，资金虚拟。
-> 关联文档：`15-alipay-sandbox-preparation.md`（准备工作）、`13-alipay-sandbox-before-prod.md`（沙箱坑）。
+> 关联文档：`15-alipay-sandbox-preparation.md`（准备工作）、`13-alipay-sandbox-before-prod.md`（沙箱坑）、`17-alipay-keys-signing.md`（密钥机制详解）。
 > 本文所有字段名、参数、状态均以项目真实代码为准（2026-12-15 核对）。
 
 ---
@@ -352,7 +352,7 @@ sequenceDiagram
 | `resultStatus=9000` 但订单未 PAID | SDK 回执≠服务端结果 | 两条写入通道均未落地，看服务端状态 |
 | 轮询显示 `stale=true` | App `refresh=false` | 正常：客户端只读本地、未打渠道；不代表失败 |
 | 下单返回 50002 | 熔断打开 | 已修：网关 504 不计熔断；若仍现看真实 channelCode |
-| 退款回调 `AMOUNT_MISMATCH` | 退款路径 A 金额校验 | 多笔累计口径（已修）；核对 `send_back_fee` |
+| 退款回调 `AMOUNT_MISMATCH` | 通道一（退款回调）金额校验 | 多笔累计口径（已修）；核对 `send_back_fee` |
 | 支付宝页「访问已超时」 | 拉起收银台 | 正式版支付宝付沙箱单；换沙箱钱包+买家账号 |
 | `isv.invalid-signature` | 下单签名 / 回调验签 | 应用私钥与应用公钥不匹配；或公钥填错 |
 
