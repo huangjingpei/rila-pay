@@ -19,9 +19,14 @@
 | 支付宝客户端沙箱版 | 沙箱钱包 | 展示收银台、用户付款、返回 `resultStatus` 给 App |
 | H2 数据库 | DB | 存订单/退款单/回调记录/事件，状态与金额的唯一事实来源 |
 
-**一个贯穿全文的核心认知**：SDK 回执（`resultStatus`）和客户端轮询都是「**观察**」，
-真正「**写入**」订单状态的只有三个写入口——①异步回调、②主动查单（`refresh=true`/`sync`）、③补偿查单。
-理解这一点，下面的异步/并行设计就顺理成章。
+**一个贯穿全文的核心认知**：SDK 回执（`resultStatus`）和客户端轮询都是「**观察**」，**不写订单状态**。
+真正「**写入**」订单状态的只有**两条通道**：
+
+- **通道一 · 异步回调（push，主路径）**：支付宝付款后主动推送 `POST /v1/notify/alipay`，服务端验签后经 `applyPaymentNotify` 落库。
+- **通道二 · 主动查单（pull，兜底路径）**：服务端调 `alipay.trade.query`，经 `applyQueryResult` 按渠道结果纠偏。它有**两个触发源**——用户/控制台手动点「查单同步」（`refresh=true`）、定时补偿任务（`CompensationJob`，每 15s 扫超时订单）。
+
+两个触发源**共用同一段写入逻辑**（`sync()` → `applyQueryResult()`），不是两条独立路径。
+理解「**2 条通道 + 2 个触发源**」这个结构，下面的异步/并行设计才不会误读成「三条赛道赛跑」。
 
 ---
 
@@ -57,26 +62,27 @@ sequenceDiagram
     ALI-->>Wallet: 扣款成功 trade_status=TRADE_SUCCESS
     Wallet-->>App: resultStatus=9000(仅提示,不作准)
 
-    par 写入路径A：异步回调（主路径，服务端被动接收）
+    Note over Server: 通道一(回调)=主路径; 通道二(查单)=兜底<br/>两条通道独立收敛于 casPaid, 后到者见终态即放弃
+    par 通道一：异步回调（主，服务端被动接收）
         ALI->>Server: POST /v1/notify/alipay<br/>(表单: sign/sign_type/app_id/trade_status/<br/>out_trade_no/total_amount/trade_no/notify_time)
         Server->>Server: CallbackGuard来源校验 → RSA2验签(支付宝公钥)<br/>→ 生成 eventId → claim幂等领取
         Server->>Server: applyPaymentNotify: 币种/金额/关单校验
-        Server->>DB: CAS PAYING→PAID, 写 channelTradeNo/paidAt
+        Server->>DB: casPaid PAYING→PAID, 写 channelTradeNo/paidAt
         Server->>DB: 写 payment.succeeded 事件 + 回调记录 PROCESSED
         Server-->>ALI: 200 "success"(确认,支付宝不再重推)
-    and 写入路径B：手动查单（用户/控制台点「查询」refresh=true）
+    and 通道二·触发源B1：手动查单（用户提供/控制台点「查询」refresh=true）
         Note over App: 自动轮询用 refresh=false，只查本地<br/>手动查询/控制台「查单同步」才 refresh=true
         App->>Server: GET /v1/payments/{no}?refresh=true
         Server->>ALI: alipay.trade.query(out_trade_no)
         ALI-->>Server: trade_status + total_amount + send_pay_date
-        Server->>DB: applyQueryResult 纠正为 PAID
+        Server->>DB: applyQueryResult → casPaid 纠正为 PAID
         Server-->>App: {payment.status=PAID, stale=false}
-    and 写入路径C：补偿查单（服务端定时,每15s,自动）
+    and 通道二·触发源B2：定时补偿（服务端每15s,自动;与B1同一方法）
         Server->>DB: scan 超时仍 PAYING 的订单(>120s)
-        Server->>Server: sync() → alipay.trade.query
+        Server->>Server: sync() → alipay.trade.query → applyQueryResult
         Server->>ALI: alipay.trade.query(out_trade_no)
         ALI-->>Server: 支付成功
-        Server->>DB: applyQueryResult 纠正 PAYING→PAID
+        Server->>DB: applyQueryResult → casPaid 纠正 PAYING→PAID
     end
 
     loop App 自动轮询(refresh=false，只读本地)
@@ -155,29 +161,40 @@ sequenceDiagram
 在付款完成后主动回调。这是天上支付系统的标准模式：同步链路只负责「创建交易」，
 异步链路负责「确认结果」。
 
-**三条写入路径为什么要并行？** 因为没有任何一条是 100% 可靠的：
+**为什么是「一主一备两条通道」而不是三路并驾齐驱？** 这是业界支付的通用模式（webhook 主通知 +
+主动查单补偿，Stripe/支付宝官方均推荐）：没有任何单一渠道 100% 可靠，所以要留一条 pull 兜底。
+但两条通道**有明确主次**，不是平级竞争：
 
-| 路径 | 触发方 | 可靠性 | 延迟 | 定位 |
+| 通道 / 触发源 | 触发方 | 可靠性 | 延迟 | 定位 |
 |---|---|---|---|---|
-| A 异步回调 | 支付宝推送 | 沙箱下经常不到公网 | 秒级（到则最快） | 主路径 |
-| B 手动查单 | 用户/控制台点 | 可靠（主动问） | 取决于人 | 人工兜底 |
-| C 补偿查单 | 服务端定时 | 最可靠 | ≤15s + 订单需满 120s | 自动兜底 |
+| 通道一 · 异步回调 | 支付宝推送 | 沙箱下经常不到公网 | 秒级（到则最快） | **主路径** |
+| 通道二 · 触发源B1 手动查单 | 用户/控制台点 | 可靠（主动问） | 取决于人 | 兜底（人工） |
+| 通道二 · 触发源B2 定时补偿 | 服务端定时 | 最可靠 | ≤15s + 订单需满 120s | 兜底（自动） |
 
-它们**不是「一个失败才轮到下一个」的串行降级，而是同时存在、谁先拿到正确结果谁就写入**。
-Mermaid 的 `par` 块正是表达「三者并发、互不等待」。
+关键点：**B1 与 B2 不是两条独立路径**，它们共用 `sync()` → `applyQueryResult()` 这**一个**写入方法，
+区别只在触发方式（人点 / 定时）。所以准确说法是「两条通道、三个触发源」，而非「三条写入路径」。
+时序图里的 `par` 块表达「回调与查单在时间上可能重叠、互不等待」，**不表达「三路赛跑抢先写入」**——
+语义上回调优先，查单只在回调缺失/超时时纠偏。
 
 **并发下如何保证不乱？三层防线：**
 
-1. **回调幂等（eventId）**：`NotifyService.claim()` 用 `通道 + eventId` 唯一键领取处理权；
+1. **回调幂等（eventId + 去重表）**：`NotifyService.claim()` 用 `通道 + eventId` 唯一键领取处理权；
    已 `PROCESSED/IGNORED/DEAD` 直接应答成功但不重复处理；处理中未超 30s 也跳过；
    失败最多重试 5 次后置 `DEAD` 告警。**语义是「处理成功过」而非「见过」**——失败的允许重投。
-2. **状态机 CAS**：`applyPaymentNotify` 用 `casPaid(outTradeNo, {INIT,PAYING}, PAID, …)`，
-   `applyQueryResult` 同样按条件更新。**三条路径同时置 PAID 也只有一次成功**，其余返回 0 行直接忽略。
-3. **终态不再查单**：`query()` 中 `refresh && !status.isTerminal()`，订单已终态就不再打渠道，避免无谓请求。
+2. **状态机 CAS（收敛点）**：这是两条通道的**唯一汇合处**。`applyPaymentNotify` 与 `applyQueryResult`
+   最终都调用 `casPaid(outTradeNo, {INIT,PAYING}, PAID, …)`（JPQL 条件更新，数据库行锁级原子）。
+   **两条通道即便同时到达，也只有一个拿到 `updated>0`**，其余返回 0 行直接忽略、不发事件。
+3. **终态短路**：`query()` 中 `refresh && !status.isTerminal()`；`applyQueryResult` 与 `applyPaymentNotify`
+   遇到已是 `PAID/REFUNDING/REFUNDED` 的订单直接 `return false`。后到者主动放弃，而非覆盖先到者。
+
+> 值得注意的边界：回调去重键 `eventId` 含 `notify_time`。支付宝重投同一笔通知时若 `notify_time`
+> 略有变化，幂等表可能识别成新事件而重复处理——但**第 2 层 CAS + 第 3 层终态短路仍会兜住**，
+> 不会重复置 PAID、不会重复发事件。这是「幂等表是第一道闸、CAS 是最后一道闸」的意义所在。
 
 **为什么 App 不直接「上报成功」？** `resultStatus=9000` 只是钱包 SDK 的本地回执，
 可被伪造、也可能「钱包显示成功但回调/查单失败」。所以代码里 9000 只 `startPolling()`，
-真正的 PAID 必须来自服务端三条写入路径之一。这就是「SDK 回执只作提示，结果以 P2 查询为准」。
+真正的 PAID 必须来自服务端两条写入通道之一（回调，或查单纠偏），并经 `casPaid` 落库。
+这就是「SDK 回执只作提示，结果以服务端查询为准」。
 
 **一次典型沙箱支付的时间线**（回调未到、靠补偿收敛，即之前遇到的「支付中」现象）：
 
@@ -222,23 +239,25 @@ sequenceDiagram
     Server-->>Console: RefundView{SUCCESS/PROCESSING/FAIL}
     Console-->>用户: 显示退款结果
 
-    par 写入路径A：退款异步回调（主路径）
+    Note over Server: 通道一(退款回调)=主; 通道二(退款查单)=兜底<br/>两通道收敛于退款单 finish(), 后到者见 SUCCESS 即短路
+    par 通道一：退款异步回调（主）
         ALI->>Server: POST /v1/notify/alipay<br/>(refund_fee/send_back_fee/out_biz_no/<br/>out_trade_no/trade_status, 回调签名)
         Server->>Server: 验签 → claim幂等 → 判为退款事件
         Note over Server: SUCCESS幂等短路前置<br/>send_back_fee本笔优先, refund_fee累计兼容<br/>累计额需==已退+本笔才放行
         Server->>DB: finish→SUCCESS, recalculateOrder
         Server->>DB: 写 refund.succeeded 事件
         Server-->>ALI: 200 "success"
-    and 写入路径B：退款补偿查单（兜底,超时PROCESSING）
+    and 通道二·触发源B1：退款补偿查单（定时,超时PROCESSING,每15s）
         Server->>DB: scan 超时仍 PROCESSING 的退款单(>120s)
+        Server->>Server: RefundCompensationJob → compensate()
         Server->>ALI: alipay.trade.fastpay.refund.query<br/>(out_trade_no,out_request_no)
         ALI-->>Server: refund_status=REFUND_SUCCESS
         Server->>DB: applyRefundQuery 纠正为 SUCCESS
-    and 写入路径C：控制台手动刷新/重试
+    and 通道二·触发源B2：控制台手动刷新/重试（与B1同一方法）
         Console->>Server: POST /api/console/refunds/{no}/query?refresh=true
         Server->>ALI: alipay.trade.fastpay.refund.query
         ALI-->>Server: 退款状态
-        Server->>DB: 纠正状态并回传
+        Server->>DB: applyRefundQuery 纠正并回传
     end
 
     用户->>Console: 「资金明细」查看
@@ -300,18 +319,19 @@ sequenceDiagram
 **为什么 SUCCESS 幂等短路要前置**：已完成退款单的重复回调携带累计金额，
 若先做金额校验就会误判；所以代码在 `applyRefundNotify` 开头就 `if (status==SUCCESS) return`。
 
-**退款三条写入路径**：A 异步回调（主）、B 补偿查单（>120s 的 PROCESSING，每 15s）、
-C 控制台手动刷新/重试（人工兜底）。与支付同理，谁先拿到正确结果谁 `finish()`，
-CAS + 退款单状态机保证只生效一次。
+**退款同样是两条通道**：通道一 = 异步回调（主）；通道二 = 主动查单（兜底），其两个触发源分别是
+定时补偿（`RefundCompensationJob`，>120s 的 PROCESSING，每 15s）与控制台手动刷新/重试。
+与支付对称：B1/B2 共用 `applyRefundQuery()` 一个写入方法；两通道收敛于退款单 `finish()` 的条件更新，
+`SUCCESS` 幂等短路前置，保证只生效一次。
 
 ---
 
 ## 3. 状态机速查
 
-**支付订单**：`INIT/PAYING` →（回调/查单/补偿 CAS）→ `PAID` →（退款）→ `REFUNDING` → `REFUNDED`
+**支付订单**：`INIT/PAYING` →（回调 或 查单纠偏，统一经 `casPaid` CAS）→ `PAID` →（退款）→ `REFUNDING` → `REFUNDED`
 异常分支：`PAYING` → 超时关单 → `CLOSED`；关单后收到成功回调 → 告警 `PAID_AFTER_CLOSED`（需人工退款）。
 
-**退款单**：`APPLIED` →（同步结果/回调/补偿）→ `SUCCESS` 或 `FAIL`；处理中停留 `PROCESSING`。
+**退款单**：`APPLIED` →（同步结果 或 回调/查单纠偏，统一经退款 `finish()`）→ `SUCCESS` 或 `FAIL`；处理中停留 `PROCESSING`。
 
 ---
 
@@ -319,8 +339,8 @@ CAS + 退款单状态机保证只生效一次。
 
 | 现象 | 对应时序节点 | 最可能原因 |
 |---|---|---|
-| 支付成功后仍显示「支付中」 | 路径 A 回调没到，等路径 C 补偿 | 沙箱回调不到公网；订单未满 120s 未进补偿范围 |
-| `resultStatus=9000` 但订单未 PAID | SDK 回执≠服务端结果 | 三条写入路径均未落地，看服务端状态 |
+| 支付成功后仍显示「支付中」 | 通道一回调没到，等通道二定时补偿 | 沙箱回调不到公网；订单未满 120s 未进补偿范围 |
+| `resultStatus=9000` 但订单未 PAID | SDK 回执≠服务端结果 | 两条写入通道均未落地，看服务端状态 |
 | 轮询显示 `stale=true` | App `refresh=false` | 正常：客户端只读本地、未打渠道；不代表失败 |
 | 下单返回 50002 | 熔断打开 | 已修：网关 504 不计熔断；若仍现看真实 channelCode |
 | 退款回调 `AMOUNT_MISMATCH` | 退款路径 A 金额校验 | 多笔累计口径（已修）；核对 `send_back_fee` |
