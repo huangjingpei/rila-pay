@@ -100,6 +100,7 @@ WARN  存在 MOCK 渠道：不会产生真实资金。补齐商户参数后重�
 | 变量 | 默认值 | 必填 | 说明 | 示例值 | 当前状态 |
 | --- | --- | --- | --- | --- | --- |
 | `SERVER_PORT` | `8080` | 否 | 监听端口；随机端口仅用于测试 | `8080` | 未设置（用默认） |
+| `SERVER_ADDRESS` | 空（监听全部网卡） | 生产建议 | 监听地址。生产设为 `127.0.0.1`，只允许本机 Nginx 反代，禁止外部直连 8080 | `127.0.0.1` | 已设为 `127.0.0.1` |
 | `RILAPAY_CHANNEL_MODE` | `auto` | 否 | `auto`/`mock`/`real`，见 §2.1 | `mock` | 未设置（auto） |
 | `RILAPAY_PUBLIC_BASE_URL` | 空 | 真机测试必填 | 给手机/扫码设备访问的地址；也用于 mock 收银台链接。为空时回落到 `http://127.0.0.1:{port}` | `http://192.168.1.10:8080` | 未设置 |
 | `RILAPAY_API_SIGNATURE_ENABLED` | `false` | 上线必开 | 是否校验调用方 `X-Signature`（RSA-SHA256）。关闭时仍校验 `X-Timestamp`（±300s）与 `X-Nonce` 防重放 | `true` | 未设置（关闭） |

@@ -6,8 +6,10 @@
 # 适用环境：Windows Git Bash / macOS / Linux
 #
 # 服务器：1.15.51.79 / 域名：rilapay.graddu.com
+# 部署身份：默认低权限用户 rilapay（仅白名单 sudo 可 restart 服务、nginx -t）；
+#           --bootstrap / --nginx-only / --sync-nginx 属系统级操作，仍需 root。
 # 远端布局：/opt/rilapay/{current,releases,config,data,logs,certs,scripts}
-#           systemd 单元 rilapay.service，软链 current/rilapay-backend.jar
+#           systemd 单元 rilapay.service（User=rilapay），软链 current/rilapay-backend.jar
 #
 # 与同目录 deploy_rilapay.ps1 等价（Windows PowerShell 版），两者任选其一。
 # ============================================================================
@@ -83,7 +85,7 @@ fi
 . "${ENV_FILE}"
 
 SERVER_IP="${SERVER_IP:?请在 env.deploy.sh 中填写 SERVER_IP}"
-SERVER_USER="${SERVER_USER:-root}"
+SERVER_USER="${SERVER_USER:-rilapay}"
 SSH_PORT="${SSH_PORT:-22}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_rsa}"
 REMOTE_ROOT="${REMOTE_ROOT:-/opt/rilapay}"
@@ -138,6 +140,14 @@ fi
 if [[ "${SYNC_NGINX}" == "1" && ( "${MODE}" == "status" || "${MODE}" == "rollback" || "${MODE}" == "bootstrap" || "${MODE}" == "preflight" ) ]]; then
   warn "忽略 --sync-nginx（仅在发布/--nginx-only 模式下生效）"
   SYNC_NGINX="0"
+fi
+
+# 首次初始化 / 签发证书 / 写 Nginx 配置属于系统级操作，必须 root；
+# 日常发布、回滚、同步运行配置与证书、自检均使用低权限用户 rilapay。
+if [[ "${SERVER_USER}" != "root" ]]; then
+  if [[ "${MODE}" == "bootstrap" || "${MODE}" == "nginx" || "${SYNC_NGINX}" == "1" ]]; then
+    die "该操作需要 root（会改系统包/systemd/Nginx）：请把 env.deploy.sh 的 SERVER_USER 临时改为 root 再执行，或在服务器上用 root 执行 install_rilapay.sh / enable_https_rilapay.sh"
+  fi
 fi
 
 REMOTE="${SERVER_USER}@${SERVER_IP}"
@@ -214,7 +224,7 @@ ssh_diagnose() {
   warn "22 端口可达，但认证未通过。服务器接受的方式：${methods:-未知}"
 
   if printf '%s' "${diag}" | grep -q "Authentications that can continue:.*password"; then
-    warn "本机公钥未被服务器授权，但服务器允许密码登录。执行下面这条，输一次 root 密码："
+    warn "本机公钥未被服务器授权，但服务器允许密码登录。执行下面这条，输一次 ${SERVER_USER} 密码："
     printf '\n    ssh-copy-id -i %s.pub %s\n\n' "${SSH_KEY_HINT}" "${REMOTE}"
     warn "没有 ssh-copy-id 时用这条等价命令："
     printf '\n    cat %s.pub | ssh %s "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"\n\n' \
@@ -244,6 +254,8 @@ if [[ "${MODE}" == "status" ]]; then
   ssh "${SSH_OPTS[@]}" "${REMOTE}" "bash -s" -- "${REMOTE_ROOT}" "${APP_PORT}" "${SERVICE_NAME}" "${DOMAIN}" <<'REMOTE_EOF'
 set -uo pipefail
 APP_ROOT="$1"; PORT="$2"; SVC="$3"; DOMAIN="$4"
+# 以 rilapay 登录时用受限 sudo 白名单执行少量特权只读命令
+priv() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi; }
 
 # /v1/** 被 ApiSecurityFilter 保护：必须带秒级 X-Timestamp + 唯一 X-Nonce
 api_get() {
@@ -255,7 +267,7 @@ api_get() {
 }
 
 echo "===== systemd 服务状态 ====="
-systemctl status "${SVC}.service" --no-pager -l 2>&1 | head -n 18
+systemctl status "${SVC}.service" --no-pager -l 2>/dev/null | head -n 18
 echo
 echo "===== 当前运行版本 ====="
 readlink -f "${APP_ROOT}/current/rilapay-backend.jar" 2>/dev/null || echo "(未部署)"
@@ -276,7 +288,7 @@ echo | timeout 8 openssl s_client -connect "127.0.0.1:443" -servername "${DOMAIN
   | openssl x509 -noout -subject -issuer -dates 2>/dev/null || echo "(443 无有效证书)"
 echo
 echo "===== Nginx 配置 ====="
-nginx -t 2>&1 || true
+priv nginx -t 2>&1 || true
 echo
 echo "===== 磁盘与内存 ====="
 df -h "${APP_ROOT}" | tail -n 1
@@ -292,6 +304,7 @@ if [[ "${MODE}" == "rollback" ]]; then
 set -euo pipefail
 APP_ROOT="$1"; PORT="$2"; SVC="$3"; TARGET_TS="$4"
 JAR_NAME="rilapay-backend.jar"
+priv() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi; }
 
 CURRENT="$(readlink -f "${APP_ROOT}/current/${JAR_NAME}" 2>/dev/null || true)"
 
@@ -316,7 +329,7 @@ echo "当前版本: ${CURRENT:-（无）}"
 echo "回滚目标: ${TARGET}"
 
 ln -sfn "${TARGET}" "${APP_ROOT}/current/${JAR_NAME}"
-systemctl restart "${SVC}.service"
+priv systemctl restart "${SVC}"
 
 READY=0
 for _ in $(seq 1 45); do
@@ -331,7 +344,7 @@ if [[ "${READY}" != "1" ]]; then
   echo "!!! 回滚后健康检查失败，恢复原版本 ${CURRENT}" >&2
   if [[ -n "${CURRENT}" && -f "${CURRENT}" ]]; then
     ln -sfn "${CURRENT}" "${APP_ROOT}/current/${JAR_NAME}"
-    systemctl restart "${SVC}.service" || true
+    priv systemctl restart "${SVC}" || true
   fi
   tail -n 50 "${APP_ROOT}/logs/server.log" >&2 || true
   exit 1
@@ -452,7 +465,7 @@ sync_config() {
     warn "  本地 ${cert_dir} 不存在，跳过证书同步"
   fi
 
-  ssh "${SSH_OPTS[@]}" "${REMOTE}" "chmod 600 '${REMOTE_ROOT}/config/rilapay.env' 2>/dev/null; chmod 600 ${REMOTE_ROOT}/config/certs/*.pem 2>/dev/null; echo \"  certs 文件数: \$(ls -1 ${REMOTE_ROOT}/config/certs 2>/dev/null | wc -l)\""
+  ssh "${SSH_OPTS[@]}" "${REMOTE}" "chmod 700 '${REMOTE_ROOT}/config' '${REMOTE_ROOT}/config/certs' 2>/dev/null; chmod 600 '${REMOTE_ROOT}/config/rilapay.env' 2>/dev/null; chmod 600 ${REMOTE_ROOT}/config/certs/*.pem 2>/dev/null; echo \"  certs 文件数: \$(ls -1 ${REMOTE_ROOT}/config/certs 2>/dev/null | wc -l)\""
   log "配置已同步"
 }
 
@@ -512,13 +525,14 @@ ssh "${SSH_OPTS[@]}" "${REMOTE}" "bash -s" -- \
 set -euo pipefail
 APP_ROOT="$1"; TS="$2"; PORT="$3"; SVC="$4"; KEEP="$5"
 JAR_NAME="rilapay-backend.jar"
+priv() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi; }
 
 PREV="$(readlink -f "${APP_ROOT}/current/${JAR_NAME}" 2>/dev/null || true)"
 NEW="${APP_ROOT}/releases/rilapay-backend-${TS}.jar"
 [[ -f "${NEW}" ]] || { echo "上传的 JAR 不存在: ${NEW}" >&2; exit 1; }
 
 ln -sfn "${NEW}" "${APP_ROOT}/current/${JAR_NAME}"
-systemctl restart "${SVC}.service"
+priv systemctl restart "${SVC}"
 
 READY=0
 for _ in $(seq 1 45); do
@@ -535,7 +549,7 @@ if [[ "${READY}" != "1" ]]; then
   if [[ -n "${PREV}" && -f "${PREV}" ]]; then
     echo "!!! 自动回滚至上一可用版本: ${PREV}" >&2
     ln -sfn "${PREV}" "${APP_ROOT}/current/${JAR_NAME}"
-    systemctl restart "${SVC}.service" || true
+    priv systemctl restart "${SVC}" || true
   fi
   exit 1
 fi

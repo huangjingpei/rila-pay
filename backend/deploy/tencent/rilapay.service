@@ -4,17 +4,38 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
+# 不以 root 运行：仅使用专用低权限用户 rilapay
+User=rilapay
+Group=rilapay
 WorkingDirectory=/opt/rilapay
-# 商户密钥全部来自该文件，权限必须是 600，严禁入库
+# 商户密钥全部来自该文件，归属 rilapay:rilapay、权限 600，严禁入库
 EnvironmentFile=/opt/rilapay/config/rilapay.env
-# SERVER_PORT 若未在 env 中指定则默认 8080；Nginx 反代到该端口
+# SERVER_PORT 若未在 env 中指定则默认 8080；监听地址建议 SERVER_ADDRESS=127.0.0.1（仅 Nginx 反代访问）
 ExecStart=/usr/bin/java -Xms128m -Xmx512m -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom -jar /opt/rilapay/current/rilapay-backend.jar
 Restart=always
 RestartSec=5
 SuccessExitStatus=143
 StandardOutput=append:/opt/rilapay/logs/server.log
 StandardError=append:/opt/rilapay/logs/server.log
+
+# ---- 进程权限收缩（systemd 沙箱）----
+# 禁止提权（sudo/setuid 等均不可用）
+NoNewPrivileges=true
+# 独立 /tmp，避免与系统其他临时文件互相影响
+PrivateTmp=true
+# 整个文件系统只读，仅放行应用确实需要写入的数据与日志目录
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/rilapay/data /opt/rilapay/logs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# 清空 capability：监听 8080 无需任何特权
+CapabilityBoundingSet=
+AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target

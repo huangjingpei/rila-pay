@@ -26,7 +26,7 @@
 [CmdletBinding()]
 param(
     [string]$ServerIp = "1.15.51.79",
-    [string]$ServerUser = "root",
+    [string]$ServerUser = "rilapay",
     [int]$SshPort = 22,
     [string]$Domain = "rilapay.graddu.com",
     [int]$AppPort = 8080,
@@ -44,6 +44,11 @@ $rootDir = Split-Path -Parent $backendDir
 $appRoot = "/opt/rilapay"
 $sshOpts = @("-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15", "-p", "$SshPort")
 $target = "$ServerUser@$ServerIp"
+
+# 首次初始化与 Nginx 写入属系统级操作，必须 root；日常发布用低权限用户 rilapay
+if (($Bootstrap -or $SyncNginx) -and $ServerUser -ne 'root') {
+    Fail "该操作需要 root：请显式传 -ServerUser root（日常发布/回滚保持默认 rilapay 即可）"
+}
 
 function Say($msg, $color = 'Gray') { Write-Host $msg -ForegroundColor $color }
 function Step($msg) { Write-Host ""; Write-Host "=== $msg " -ForegroundColor Cyan -NoNewline; Write-Host ("=" * [Math]::Max(0, 56 - $msg.Length)) -ForegroundColor DarkGray }
@@ -113,7 +118,7 @@ if ($Rollback) {
     if ($jars.Count -lt 2) { Fail "只有一个版本，无法回滚" }
     $prev = $jars[1].Trim()
     Say "回滚目标：$prev" 'Yellow'
-    $r = Run-Ssh "ln -sfn $prev $appRoot/current/rilapay-backend.jar && systemctl restart rilapay && sleep 3 && systemctl is-active rilapay"
+    $r = Run-Ssh "ln -sfn $prev $appRoot/current/rilapay-backend.jar && sudo -n systemctl restart rilapay && sleep 3 && systemctl is-active rilapay"
     Say $r.Output
     if ($r.Output -notmatch 'active') { Fail "回滚后服务未启动，请 ssh 上去看 $appRoot/logs/server.log" }
     Say "[OK] 已回滚" 'Green'
@@ -159,7 +164,7 @@ if ($SyncConfig) {
             Say "  本地 config\certs 无 .pem，跳过证书同步" 'Yellow'
         }
     }
-    $r = Run-Ssh "chmod 600 $appRoot/config/rilapay.env $appRoot/config/certs/*.pem 2>/dev/null; ls -l $appRoot/config/certs/ 2>/dev/null | tail -n +2 | wc -l"
+    $r = Run-Ssh "chmod 700 $appRoot/config $appRoot/config/certs 2>/dev/null; chmod 600 $appRoot/config/rilapay.env $appRoot/config/certs/*.pem 2>/dev/null; ls -l $appRoot/config/certs/ 2>/dev/null | tail -n +2 | wc -l"
     Say ("  certs 目录文件数：" + $r.Output.Trim()) 'DarkGray'
     Say "[OK] 配置已同步" 'Green'
 }
@@ -209,7 +214,7 @@ $previous = $before.Output.Trim()
 
 # ---------------------------------------------------------------- 切换并重启
 Step "原子切换并重启"
-$r = Run-Ssh "ln -sfn $remoteJar $appRoot/current/rilapay-backend.jar && systemctl restart rilapay && sleep 2 && systemctl is-active rilapay"
+$r = Run-Ssh "ln -sfn $remoteJar $appRoot/current/rilapay-backend.jar && sudo -n systemctl restart rilapay && sleep 2 && systemctl is-active rilapay"
 Say $r.Output
 if ($r.Output -notmatch 'active') {
     Say "服务未启动，打印日志尾部：" 'Red'
@@ -217,7 +222,7 @@ if ($r.Output -notmatch 'active') {
     Say $log.Output 'Yellow'
     if ($previous -ne "") {
         Say "自动回滚到 $previous" 'Yellow'
-        Run-Ssh "ln -sfn $previous $appRoot/current/rilapay-backend.jar && systemctl restart rilapay" | Out-Null
+        Run-Ssh "ln -sfn $previous $appRoot/current/rilapay-backend.jar && sudo -n systemctl restart rilapay" | Out-Null
     }
     Fail "发布失败，已回滚"
 }

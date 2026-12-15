@@ -64,6 +64,7 @@ curl -s -H "X-Timestamp: $(date +%s)" \
 ## 2. 一次性初始化（在 Windows 上一条命令）
 
 前置：本机已能 `ssh root@1.15.51.79` 免密登录（`ssh-keygen` + `ssh-copy-id`），腾讯云安全组放行 **22 / 80 / 443**。
+首次初始化用 root；初始化后日常发布改用低权限用户 `rilapay`（脚本默认已是 `rilapay`，仅白名单 sudo 可重启服务），详见 `docs/27-rilapay-user-and-deploy-migration.md`。
 
 ```powershell
 cd E:\rilapay\backend\deploy\tencent
@@ -98,10 +99,11 @@ cd E:\rilapay\backend\deploy\tencent
 
 ```bash
 vim /opt/rilapay/config/rilapay.env
-scp apiclient_key.pem root@1.15.51.79:/opt/rilapay/config/certs/
+scp apiclient_key.pem rilapay@1.15.51.79:/opt/rilapay/config/certs/
 chmod 600 /opt/rilapay/config/rilapay.env /opt/rilapay/config/certs/*.pem
-bash /opt/rilapay/scripts/deploy/tencent/preflight.sh
-systemctl restart rilapay
+sudo -n systemctl restart rilapay
+# 本地执行线上自检（以 rilapay 登录）
+bash deploy.sh --preflight
 ```
 
 ## 4. 发布

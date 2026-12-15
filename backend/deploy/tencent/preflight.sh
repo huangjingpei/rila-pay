@@ -16,6 +16,8 @@ g() { echo -e "\033[32m[OK  ]\033[0m $*"; }
 w() { echo -e "\033[33m[WARN]\033[0m $*"; }
 f() { echo -e "\033[31m[FAIL]\033[0m $*"; FAILS=$((FAILS+1)); }
 sec() { echo ""; echo -e "\033[36m== $* ==\033[0m"; }
+# 以 rilapay 登录时，仅 nginx -t 需要走 sudo 白名单；root 直接执行
+priv() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi; }
 
 sec "服务与配置"
 if [ -f "$ENV_FILE" ]; then
@@ -50,6 +52,24 @@ for p in "${ALIPAY_APP_PRIVATE_KEY_PATH:-}" "${ALIPAY_PUBLIC_KEY_PATH:-}"; do
   if [ -n "$p" ] && [ -f "$p" ]; then g "存在：$p"; else f "缺失：$p"; fi
 done
 
+sec "运行身份与权限（不以 root 运行）"
+SVC_USER="$(systemctl show -p User --value rilapay 2>/dev/null | tr -d ' ')"
+MAIN_PID="$(systemctl show -p MainPID --value rilapay 2>/dev/null | tr -d ' ')"
+PROC_USER=""
+if [ -n "${MAIN_PID}" ] && [ "${MAIN_PID}" != "0" ]; then
+  PROC_USER="$(ps -o user= -p "${MAIN_PID}" 2>/dev/null | tr -d ' ')"
+fi
+[ "${SVC_USER}" = "rilapay" ] && g "systemd 单元 User=rilapay" || f "systemd 单元 User=${SVC_USER:-未知}（应为 rilapay）"
+[ "${PROC_USER}" = "rilapay" ] && g "java 进程以 rilapay 运行" || f "java 进程用户=${PROC_USER:-未知}（应为 rilapay）"
+if [ -f "$ENV_FILE" ]; then
+  META="$(stat -c '%U:%G %a' "$ENV_FILE" 2>/dev/null)"
+  [ "$META" = "rilapay:rilapay 600" ] && g "env 归属/权限 = rilapay:rilapay 600" || w "env 归属/权限为 $META（建议 rilapay:rilapay 600）"
+fi
+if [ -d "${APP_ROOT}/config/certs" ]; then
+  CMETA="$(stat -c '%U %a' "${APP_ROOT}/config/certs" 2>/dev/null)"
+  [ "$CMETA" = "rilapay 700" ] && g "config/certs 归属/权限 = rilapay 700" || w "config/certs 为 $CMETA（建议 rilapay 700）"
+fi
+
 sec "本机服务"
 if systemctl is-active --quiet rilapay; then g "rilapay.service active"; else f "rilapay.service 未运行：systemctl status rilapay"; fi
 CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 "http://127.0.0.1:${PORT}/healthz" || echo 000)
@@ -80,8 +100,8 @@ if echo "$CAPS" | grep -q '"mode":"MOCK"\|"mode": "MOCK"'; then
 fi
 
 sec "Nginx 与 HTTPS"
-nginx -t >/dev/null 2>&1 && g "nginx 配置语法 OK" || f "nginx -t 失败"
-[ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ] && g "证书文件存在" || f "证书缺失，跑 enable_https_rilapay.sh"
+priv nginx -t >/dev/null 2>&1 && g "nginx 配置语法 OK" || f "nginx -t 失败"
+[ -L "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ] && g "证书软链存在" || f "证书缺失，跑 enable_https_rilapay.sh"
 PC=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/healthz" || echo 000)
 [ "$PC" = "200" ] && g "自环 HTTPS /healthz -> 200" || f "自环 HTTPS /healthz HTTP $PC"
 
